@@ -1,0 +1,447 @@
+#!/bin/busybox sh
+
+# Redmi Note 13 Pro 5G (garnet) initramfs
+
+/bin/busybox --install -s /bin
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export LD_LIBRARY_PATH=/usr/lib:/lib
+
+ROOT=
+FSTYPE=
+FLAGS=
+INIT=/sbin/init
+DEBUG=
+DBGIP=172.16.42.1/24
+
+USB_READY=0
+RECOVERY_STARTED=0
+CONFIGFS_MOUNTED=0
+RECOVERY_SHELL_PID=
+
+# --------------------------------------------------
+# Mount essential filesystems
+# --------------------------------------------------
+
+mkdir -p /proc /sys /dev /newroot /run /sys/kernel/config
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+
+[ -c /dev/console ] && exec 0</dev/console 1>/dev/console 2>&1
+
+cd /
+
+# --------------------------------------------------
+# Parse kernel command line
+# --------------------------------------------------
+
+for x in $(cat /proc/cmdline); do
+    case "$x" in
+        root=*)         ROOT=${x#root=} ;;
+        rootfstype=*)   FSTYPE=${x#rootfstype=} ;;
+        rootflags=*)    FLAGS=${x#rootflags=} ;;
+        init=*)         INIT=${x#init=} ;;
+        initrd.debug=*) DEBUG=${x#initrd.debug=} ;;
+        initrd.ip=*)    DBGIP=${x#initrd.ip=} ;;
+    esac
+done
+
+# --------------------------------------------------
+# continue_boot command
+# --------------------------------------------------
+
+cat > /bin/continue_boot <<'EOF'
+#!/bin/busybox sh
+
+if [ -n "$ROOT" ]; then
+    printf '%s\n' "$ROOT" > /run/continue_root
+fi
+
+touch /run/continue_boot
+
+echo "initrd: boot continuation requested"
+EOF
+
+chmod +x /bin/continue_boot
+
+# --------------------------------------------------
+# Read root override
+# --------------------------------------------------
+
+read_root_override() {
+    if [ -s /run/continue_root ]; then
+        NEW_ROOT=$(cat /run/continue_root)
+
+        if [ -n "$NEW_ROOT" ]; then
+            ROOT=$NEW_ROOT
+            echo "initrd: root overridden to $ROOT"
+        fi
+
+        rm -f /run/continue_root
+    fi
+}
+
+# --------------------------------------------------
+# USB RNDIS gadget
+# --------------------------------------------------
+
+setup_usb() {
+    CFG=/sys/kernel/config/usb_gadget
+    G=$CFG/g1
+    FUNC=rndis.usb0
+
+    echo "initrd: initializing USB gadget"
+
+    mkdir -p /sys/kernel/config
+
+    if ! grep -qs ' /sys/kernel/config configfs ' /proc/mounts; then
+        mount -t configfs configfs /sys/kernel/config || {
+            echo "initrd: failed to mount configfs"
+            return 1
+        }
+        CONFIGFS_MOUNTED=1
+    fi
+
+    [ -d "$CFG" ] || {
+        echo "initrd: configfs gadget support unavailable"
+        return 1
+    }
+
+    for r in /sys/class/usb_role/*/role; do
+        [ -e "$r" ] || continue
+        echo device > "$r" 2>/dev/null
+    done
+
+    if [ -d "$G" ]; then
+        echo "" > "$G/UDC" 2>/dev/null
+        rm -f "$G/configs/c.1/$FUNC"
+        rmdir "$G/configs/c.1/strings/0x409" 2>/dev/null
+        rmdir "$G/configs/c.1" 2>/dev/null
+        rmdir "$G/functions/$FUNC" 2>/dev/null
+        rmdir "$G/strings/0x409" 2>/dev/null
+        rmdir "$G" 2>/dev/null
+    fi
+
+    mkdir -p "$G" || return 1
+
+    (
+        cd "$G" || exit 1
+
+        echo 0x2717 > idVendor
+        echo 0x0001 > idProduct
+
+        mkdir -p strings/0x409
+        echo Xiaomi > strings/0x409/manufacturer
+        echo "Redmi Note 13 Pro 5G" > strings/0x409/product
+        echo garnet > strings/0x409/serialnumber
+
+        mkdir -p "functions/$FUNC" || exit 1
+
+        mkdir -p configs/c.1/strings/0x409
+        echo RNDIS > configs/c.1/strings/0x409/configuration
+
+        ln -s "functions/$FUNC" "configs/c.1/$FUNC" || exit 1
+    ) || {
+        echo "initrd: failed to configure USB gadget"
+        return 1
+    }
+
+    UDC=
+    i=0
+
+    echo "initrd: waiting for UDC"
+
+    while [ "$i" -lt 30 ]; do
+        for u in /sys/class/udc/*; do
+            [ -e "$u" ] || continue
+            UDC=${u##*/}
+            break
+        done
+
+        [ -n "$UDC" ] && break
+
+        sleep 1
+        i=$((i + 1))
+    done
+
+    [ -n "$UDC" ] || {
+        echo "initrd: no UDC found"
+        return 1
+    }
+
+    echo "$UDC" > "$G/UDC" || return 1
+
+    IFACE=$(cat "$G/functions/$FUNC/ifname" 2>/dev/null)
+    [ -n "$IFACE" ] || IFACE=usb0
+
+    i=0
+
+    while [ "$i" -lt 30 ]; do
+        ip link show "$IFACE" >/dev/null 2>&1 && break
+        sleep 1
+        i=$((i + 1))
+    done
+
+    ip link show "$IFACE" >/dev/null 2>&1 || {
+        echo "initrd: interface $IFACE missing"
+        return 1
+    }
+
+    ip link set "$IFACE" up || return 1
+    ip addr replace "$DBGIP" dev "$IFACE" || return 1
+
+    if command -v udhcpd >/dev/null 2>&1; then
+        cat > /run/udhcpd.conf <<EOF
+start 172.16.42.2
+end 172.16.42.20
+interface $IFACE
+opt subnet 255.255.255.0
+opt router 172.16.42.1
+opt dns 172.16.42.1
+opt lease 864000
+lease_file /run/udhcpd.leases
+pidfile /run/udhcpd.pid
+EOF
+
+        touch /run/udhcpd.leases
+        udhcpd /run/udhcpd.conf
+
+        echo "initrd: DHCP server started"
+    else
+        echo "initrd: WARNING: udhcpd unavailable"
+    fi
+
+    USB_READY=1
+
+    echo "initrd: USB networking ready"
+    echo "initrd: device address $DBGIP"
+
+    return 0
+}
+
+# --------------------------------------------------
+# Stop initramfs services
+# --------------------------------------------------
+
+stop_initrd_services() {
+    echo
+    echo "initrd: stopping recovery services"
+
+    if [ -n "$RECOVERY_SHELL_PID" ]; then
+        kill "$RECOVERY_SHELL_PID" 2>/dev/null
+        RECOVERY_SHELL_PID=
+    fi
+
+    killall telnetd 2>/dev/null
+
+    if [ -f /run/udhcpd.pid ]; then
+        kill "$(cat /run/udhcpd.pid)" 2>/dev/null
+        rm -f /run/udhcpd.pid
+    fi
+
+    killall udhcpd 2>/dev/null
+
+    G=/sys/kernel/config/usb_gadget/g1
+
+    if [ -d "$G" ]; then
+        echo "" > "$G/UDC" 2>/dev/null
+
+        rm -f "$G/configs/c.1/rndis.usb0"
+
+        rmdir "$G/configs/c.1/strings/0x409" 2>/dev/null
+        rmdir "$G/configs/c.1" 2>/dev/null
+        rmdir "$G/functions/rndis.usb0" 2>/dev/null
+        rmdir "$G/strings/0x409" 2>/dev/null
+        rmdir "$G" 2>/dev/null
+    fi
+
+    if [ "$CONFIGFS_MOUNTED" = 1 ]; then
+        umount /sys/kernel/config 2>/dev/null
+        CONFIGFS_MOUNTED=0
+    fi
+
+    rm -f /run/udhcpd.leases
+    rm -f /run/udhcpd.conf
+
+    echo "initrd: recovery services stopped"
+    echo
+}
+
+# --------------------------------------------------
+# Recovery environment
+# --------------------------------------------------
+
+start_recovery() {
+    [ "$RECOVERY_STARTED" = 1 ] && return 0
+    RECOVERY_STARTED=1
+
+    echo
+    echo "================================"
+    echo " GARNET RECOVERY ENVIRONMENT"
+    echo "================================"
+
+    mkdir -p /dev/pts
+
+    grep -qs ' /dev/pts devpts ' /proc/mounts ||
+        mount -t devpts devpts /dev/pts
+
+    ip link set lo up 2>/dev/null
+
+    if [ "$USB_READY" != 1 ]; then
+        setup_usb || echo "initrd: USB networking unavailable"
+    fi
+
+    if ! pidof telnetd >/dev/null 2>&1; then
+        echo "initrd: starting telnetd"
+        telnetd -l /bin/sh
+    fi
+
+    echo "initrd: Telnet recovery enabled"
+    echo "initrd: address 172.16.42.1"
+
+    echo
+    echo "Available recovery commands:"
+    echo "  continue_boot"
+    echo "  ROOT=/dev/sda34 continue_boot"
+    echo "  dmesg"
+    echo "  ip link"
+    echo "  ip addr"
+
+    echo
+    echo "initrd: opening interactive recovery shell..."
+    echo "initrd: type continue_boot to resume boot"
+    echo
+
+    /bin/sh -i </dev/console >/dev/console 2>&1 &
+    RECOVERY_SHELL_PID=$!
+}
+
+# --------------------------------------------------
+# Failure handler
+# --------------------------------------------------
+
+fail() {
+    echo
+    echo "================================"
+    echo " INITRAMFS BOOT FAILURE"
+    echo "================================"
+    echo "initrd: $*"
+
+    start_recovery
+
+    echo "initrd: waiting for continue_boot"
+
+    while [ ! -e /run/continue_boot ]; do
+        sleep 1
+    done
+
+    rm -f /run/continue_boot
+
+    read_root_override
+
+    echo "initrd: continue_boot received"
+
+    RECOVERY_STARTED=0
+
+    continue_root
+}
+
+# --------------------------------------------------
+# Root mounting and switch_root
+# --------------------------------------------------
+
+continue_root() {
+    [ -n "$ROOT" ] || fail "no root= specified"
+
+    echo "initrd: waiting for root device $ROOT"
+
+    DEV=
+    i=0
+
+    while [ "$i" -lt 30 ]; do
+        case "$ROOT" in
+            UUID=*|LABEL=*|PARTUUID=*|PARTLABEL=*)
+                DEV=$(findfs "$ROOT" 2>/dev/null)
+                ;;
+            *)
+                DEV=$ROOT
+                ;;
+        esac
+
+        [ -n "$DEV" ] && [ -b "$DEV" ] && break
+
+        DEV=
+        sleep 1
+        i=$((i + 1))
+    done
+
+    [ -n "$DEV" ] || fail "root device not found: $ROOT"
+
+    echo "initrd: mounting $DEV"
+
+    if [ -n "$FSTYPE" ]; then
+        mount -t "$FSTYPE" \
+            -o "rw${FLAGS:+,$FLAGS}" \
+            "$DEV" /newroot
+    else
+        mount -o "rw${FLAGS:+,$FLAGS}" "$DEV" /newroot
+    fi
+
+    [ "$?" = 0 ] || fail "root mount failed"
+
+    echo "initrd: root mounted successfully"
+
+    stop_initrd_services
+
+    mkdir -p /newroot/dev /newroot/proc /newroot/sys
+
+    mount --move /dev /newroot/dev ||
+        fail "moving /dev failed"
+
+    mount --move /proc /newroot/proc ||
+        fail "moving /proc failed"
+
+    mount --move /sys /newroot/sys ||
+        fail "moving /sys failed"
+
+    echo "initrd: switching root to $INIT"
+
+    exec switch_root /newroot "$INIT"
+
+    echo "initrd: switch_root failed"
+    fail "switch_root failed"
+}
+
+# --------------------------------------------------
+# Debug mode
+# --------------------------------------------------
+
+if [ "$DEBUG" = true ]; then
+    echo "================================"
+    echo " REDMI NOTE 13 PRO 5G"
+    echo " INITRAMFS DEBUG MODE"
+    echo "================================"
+
+    start_recovery
+
+    while [ ! -e /run/continue_boot ]; do
+        sleep 1
+    done
+
+    rm -f /run/continue_boot
+
+    read_root_override
+
+    echo "initrd: debug mode ended"
+
+    RECOVERY_STARTED=0
+    continue_root
+fi
+
+# --------------------------------------------------
+# Normal boot
+# --------------------------------------------------
+
+continue_root
