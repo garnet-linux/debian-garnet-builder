@@ -160,16 +160,35 @@ else
     MESA_SRC_ABS="$PROJECT_DIR/$mesa_src"
 fi
 
-as_root() {
-    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
-        "$@"
-    else
-        sudo "$@"
-    fi
-}
+# Make sbin tools (debootstrap, mkfs.ext4, e2fsck, chroot, ...) visible to
+# non-root users.
+case ":$PATH:" in
+    *:/usr/sbin:*) ;;
+    *) PATH="$PATH:/usr/sbin" ;;
+esac
+case ":$PATH:" in
+    *:/sbin:*) ;;
+    *) PATH="$PATH:/sbin" ;;
+esac
 
 need_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "missing host tool: $1"
+}
+
+SUDO=()
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+    need_cmd sudo
+    SUDO=(sudo)
+fi
+
+# Run a privileged command (loop mounts, chroot, debootstrap, writing into the
+# mounted rootfs, ...). Unprivileged host builds should be called directly.
+as_root() {
+    if ((${#SUDO[@]})); then
+        "${SUDO[@]}" "$@"
+    else
+        "$@"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -416,7 +435,7 @@ configure_user() {
         in_chroot useradd -m -s /bin/bash -u 1000 "$rootfs_user" ||
             in_chroot useradd -m -s /bin/bash "$rootfs_user"
         printf '%s:%s\n' "$rootfs_user" "$rootfs_password" |
-            as_root chroot "$ROOTFS_MNT" chpasswd
+            in_chroot chpasswd
     else
         info "Rootfs user $rootfs_user already exists"
     fi
@@ -671,7 +690,7 @@ build_rootfs() {
 
     if ((FROM_SCRATCH)) && [[ -e "$ROOTFS_IMG" ]]; then
         info "Removing existing rootfs image (--from-scratch)"
-        rm -f "$ROOTFS_IMG"
+        as_root rm -f "$ROOTFS_IMG"
     fi
 
     if [[ ! -f "$ROOTFS_IMG" ]]; then
@@ -679,7 +698,7 @@ build_rootfs() {
         rootfs_size_is_auto && create_size=8G
         info "Creating new rootfs image $ROOTFS_IMG ($create_size, auto-grown as needed)"
         truncate -s "$create_size" "$ROOTFS_IMG"
-        mkfs.ext4 -q -F -L "$rootfs_label" "$ROOTFS_IMG"
+        as_root mkfs.ext4 -q -F -L "$rootfs_label" "$ROOTFS_IMG"
         mount_rootfs
         info "Bootstrapping $rootfs_release/arm64 with debootstrap"
         as_root debootstrap --foreign --arch=arm64 "$rootfs_release" \
