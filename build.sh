@@ -495,13 +495,19 @@ install_desktop_files() {
             ;;
         plasma-mobile)
             info "Installing Plasma Mobile greetd config for user $rootfs_user"
-            sed "s|^user[[:space:]]*=.*|user = \"$rootfs_user\"|" \
-                "$PROJECT_DIR/files/start-plasma-mobile.service" \
-                >"$TMP_DIR/start-plasma-mobile.service"
-            as_root install -D -m 0644 "$TMP_DIR/start-plasma-mobile.service" \
+            as_root install -D -m 0755 "$PROJECT_DIR/files/plasma-mobile-session" \
+                "$ROOTFS_MNT/usr/bin/plasma-mobile-session"
+            sed "s|^user[[:space:]]*=.*|user = \"$rootfs_user\"|g" \
+                "$PROJECT_DIR/files/greetd-plasma-mobile.toml" \
+                >"$TMP_DIR/greetd-plasma-mobile.toml"
+            as_root install -D -m 0644 "$TMP_DIR/greetd-plasma-mobile.toml" \
                 "$ROOTFS_MNT/etc/greetd/config.toml"
-            as_root install -D -m 0755 "$PROJECT_DIR/files/start-plasma-mobile" \
-                "$ROOTFS_MNT/usr/bin/start-plasma-mobile"
+            info "Configuring Plasma Mobile to start on the lock screen"
+            write_rootfs_file "/home/$rootfs_user/.config/kscreenlockerrc" 0644 \
+"[Daemon]
+LockOnStart=true
+"
+            in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
             ;;
     esac
 }

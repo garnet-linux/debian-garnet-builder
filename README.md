@@ -43,9 +43,7 @@ rootfs-debian/
 │   ├── garnet-wpss.service   # systemd unit for WPSS
 │   ├── grow-rootfs           # first-boot rootfs growth script
 │   ├── grow-rootfs.service   # systemd unit for grow-rootfs
-│   ├── start-phosh.service   # greetd config for Phosh
-│   ├── start-plasma-mobile   # Plasma Mobile launcher (locks session on start)
-│   └── start-plasma-mobile.service # greetd config for Plasma Mobile
+│   └── start-phosh.service   # greetd config for Phosh
 ├── linux/                    # Linux kernel submodule
 ├── mesa-adreno710/           # Mesa submodule
 ├── u-boot/                   # U-Boot submodule
@@ -112,7 +110,7 @@ The configuration parameters are:
 | `initramfs_overlay=initramfs-overlay` | Directory copied on top of the staged recovery initramfs (contains the ADSP firmware files). |
 | `rootfs_size=auto` | `auto` grows the image during build, shrinks it to its contents + 512 MiB afterwards, and the first-boot service expands it to fill the USB/UFS device it was flashed to. A fixed size like `12G` overrides the build-time size only. |
 | `rootfs_label=garnet-rootfs` | ext4 label for a newly created image. |
-| `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, or `plasma-mobile`. Phosh and Plasma Mobile install greetd configs from `files/`, replacing the `user` line with `rootfs_user`. Plasma Mobile starts in the lock screen via `files/start-plasma-mobile`. |
+| `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, or `plasma-mobile`. Phosh installs its greetd config from `files/start-phosh.service`; Plasma Mobile uses a greetd autologin (`initial_session`) config on VT 7 running `files/plasma-mobile-session`, which waits for the systemd user manager, selects the user bus, and starts `startplasmamobile`; it also sets `LockOnStart=true` in `kscreenlockerrc`. |
 | `rootfs_release=trixie` | Debian release for debootstrap. |
 | `rootfs_mirror=http://deb.debian.org/debian` | Debian mirror for debootstrap. |
 | `rootfs_user=user`, `rootfs_password=1234` | User created in a fresh rootfs; groups: `sudo audio video render input plugdev netdev bluetooth dialout`. |
@@ -179,9 +177,14 @@ arm64 with `debootstrap` first.
 7. Installs desktop files from `files/`:
    - Phosh: `files/start-phosh.service` as `/etc/greetd/config.toml` with
      `user` replaced by `rootfs_user`.
-   - Plasma Mobile: `files/start-plasma-mobile.service` as
-     `/etc/greetd/config.toml` with `user` replaced by `rootfs_user`, and
-     `files/start-plasma-mobile` as `/usr/bin/start-plasma-mobile`.
+   - Plasma Mobile: installs `files/plasma-mobile-session` as
+     `/usr/bin/plasma-mobile-session` and `files/greetd-plasma-mobile.toml`
+     as `/etc/greetd/config.toml` (with `user` replaced by `rootfs_user`),
+     using `initial_session` on VT 7 to run `/usr/bin/plasma-mobile-session`
+     as `rootfs_user`. The wrapper waits for the logind/systemd user session,
+     sets the systemd user bus address, and starts `startplasmamobile`; it
+     also writes `/home/<rootfs_user>/.config/kscreenlockerrc` with
+     `LockOnStart=true`.
 8. Installs `files/garnet-wpss-start`, `files/garnet-wpss.service`, and
    `files/grow-rootfs` + `files/grow-rootfs.service` (first-boot expansion to
    full device size), and enables the required systemd services including the
