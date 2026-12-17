@@ -78,7 +78,7 @@ done
 if [[ "$CONFIG_FILE" != /* ]]; then
     CONFIG_FILE="$PROJECT_DIR/$CONFIG_FILE"
 fi
-[[ -f "$CONFIG_FILE" ]] || die "config file not found: $CONFIG_FILE"
+[[ -f "$CONFIG_FILE" ]] || die "config file not found: $CONFIG_FILE (run ./setup.sh first to generate it from configs/)"
 
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
