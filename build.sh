@@ -25,7 +25,7 @@ Commands:
   kernel    Configure and build the kernel using configs/envs from config
   initrd    Build the recovery initramfs (<output>/initramfs.img)
   uboot     Build u-boot and create <output>/u-boot.img
-  bootimg   Create the 192M FAT32 <output>/linux-boot.img
+  bootimg   Create the FAT32 <output>/linux-boot.img
 
 Options:
   -c, --config FILE       Use an alternate config file (default: ./config)
@@ -909,9 +909,19 @@ build_linux_boot_image() {
     cp -f "$INITRAMFS_IMG" "$stage/"
     cp -f "$PROJECT_DIR/files/extlinux.conf" "$stage/extlinux/extlinux.conf"
 
-    info "Creating 192M FAT32 image $LINUX_BOOT_IMG"
+    local total_bytes=0 f
+    for f in "$stage/vmlinuz" "$stage/sm7435-xiaomi-garnet.dtb" \
+        "$stage/initramfs.img" "$stage/extlinux/extlinux.conf"; do
+        total_bytes=$((total_bytes + $(stat -c %s "$f")))
+    done
+    # FAT32 has a ~33 MiB minimum; add 16 MiB for FAT tables, directories and
+    # alignment, and round up to whole MiB.
+    local size_mb=$(((total_bytes + 16 * 1024 * 1024 + 1024 * 1024 - 1) / (1024 * 1024)))
+    ((size_mb < 64)) && size_mb=64
+
+    info "Creating ${size_mb}M FAT32 image $LINUX_BOOT_IMG"
     rm -f "$LINUX_BOOT_IMG"
-    truncate -s 192M "$LINUX_BOOT_IMG"
+    truncate -s "${size_mb}M" "$LINUX_BOOT_IMG"
     mkfs.vfat -F 32 -n GARNET "$LINUX_BOOT_IMG" >/dev/null
 
     if command -v mcopy >/dev/null 2>&1 && command -v mmd >/dev/null 2>&1; then

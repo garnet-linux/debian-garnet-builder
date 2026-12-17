@@ -22,7 +22,7 @@ Mesa is always cross-compiled on the host; it is never compiled inside QEMU or
 the chroot.
 
 The builder also produces the recovery initramfs, a U-Boot image, and a
-bootable 192 MiB FAT32 image containing the kernel, DTB, initramfs, and
+bootable FAT32 image (sized to its contents) containing the kernel, DTB, initramfs, and
 extlinux config.
 
 ## Directory layout
@@ -53,7 +53,7 @@ rootfs-debian/
     ├── rootfs.img            # Debian trixie arm64 rootfs image
     ├── initramfs.img         # recovery initramfs
     ├── u-boot.img            # Android boot image containing U-Boot
-    ├── linux-boot.img        # 192 MiB FAT32 boot image (kernel/DTB/initrd/extlinux)
+    ├── linux-boot.img        # FAT32 boot image (kernel/DTB/initrd/extlinux)
     ├── mesa-build/           # Mesa cross build tree
     ├── mesa-stage/           # staged Mesa install
     ├── cross-tools/          # generated cross wrappers / meson cross file
@@ -239,7 +239,8 @@ The full kbuild tree remains in `build/kernel/`.
   `build/u-boot/`:
   `xiaomi_garnet_defconfig qcom-phone.config`, then `make`, then
   `mkbootimg --header_version 4`.
-- `build/linux-boot.img` is a 192 MiB FAT32 image containing:
+- `build/linux-boot.img` is a FAT32 image sized to fit its contents (minimum
+  64 MiB) and containing:
   - `/vmlinuz` (kernel `Image`)
   - `/sm7435-xiaomi-garnet.dtb`
   - `/initramfs.img`
