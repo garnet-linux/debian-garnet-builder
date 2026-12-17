@@ -38,28 +38,7 @@ directory (build/ by default).
 EOF
 }
 
-# ---------------------------------------------------------------------------
-# Defaults (config file overrides these)
-# ---------------------------------------------------------------------------
-kernel_src=/path/to/linux
-configs="defconfig garnet-display-panel.config"
-output=build
-envs="ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-"
-kernel_targets="Image dtbs modules"
-jobs=$(nproc)
-fw=/path/to/firmware.tar.gz
 
-rootfs_size=auto
-rootfs_label=garnet-rootfs
-rootfs_release=trixie
-rootfs_mirror=http://deb.debian.org/debian
-rootfs_user=user
-rootfs_password=1234
-rootfs_locales="en_US.UTF-8 ru_RU.UTF-8"
-rootfs_lang=en_US.UTF-8
-desktop=kde
-
-mesa_src=mesa-adreno710
 
 FROM_SCRATCH=0
 COMMAND=all
