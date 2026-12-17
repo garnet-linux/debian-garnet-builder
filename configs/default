@@ -25,6 +25,10 @@ fw=linux-firmware-garnet.tar.gz
 # The download is cached as <output>/busybox and installed as bin/busybox.
 busybox_link=https://github.com/xerta555/Busybox-Binaries/raw/refs/heads/master/busybox-arm64
 
+# Directory copied on top of the staged recovery initramfs (relative to project
+# or absolute).
+initramfs_overlay=initramfs-overlay
+
 # Rootfs image settings.
 # auto = grow while building, shrink to contents + 512M afterwards, and expand
 # to the full USB/UFS size on first boot when flashed. A size like 12G forces

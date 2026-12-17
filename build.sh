@@ -840,6 +840,19 @@ build_initramfs() {
     mkdir -p "$STAGE_DIR/bin"
     install -m 0755 "$BUSYBOX_CACHE" "$STAGE_DIR/bin/busybox"
 
+    if [[ -n "${initramfs_overlay:-}" ]]; then
+        local overlay_abs=$initramfs_overlay
+        if [[ "$overlay_abs" != /* ]]; then
+            overlay_abs="$PROJECT_DIR/$overlay_abs"
+        fi
+        if [[ -d "$overlay_abs" ]]; then
+            info "Applying initramfs overlay from $overlay_abs"
+            cp -a "$overlay_abs/." "$STAGE_DIR/"
+        else
+            info "Initramfs overlay not found ($overlay_abs); skipping"
+        fi
+    fi
+
     mkdir -p "$OUT_DIR"
     info "Packing $INITRAMFS_IMG"
     (
