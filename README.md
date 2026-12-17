@@ -32,7 +32,6 @@ rootfs-debian/
 │   ├── garnet-wpss-start     # exact WPSS remoteproc startup script
 │   └── garnet-wpss.service   # Exact systemd unit for WPSS
 ├── mesa-adreno710/           # git repo ready to push (branch garnet-adreno710)
-├── mesa-fix-no-default-zink.patch  # reference copy of the EGL fix
 └── build/                    # all generated outputs live here
     ├── rootfs.img            # Debian trixie arm64 rootfs image
     ├── mesa-build/           # Mesa cross build tree
