@@ -2,7 +2,7 @@
 # Debian trixie arm64 rootfs + kernel builder.
 
 # Kernel source tree and kbuild output settings.
-kernel_src=/home/user/.local/linux
+kernel_src=/path/to/kernel
 # garnet-display-panel.config is required after defconfig.
 configs="defconfig garnet-display-panel.config"
 # Top-level output directory (relative to the project directory, or absolute).
@@ -31,7 +31,7 @@ rootfs_locales="en_US.UTF-8 ru_RU.UTF-8"
 rootfs_lang=en_US.UTF-8
 
 # Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile.
-desktop=phosh
+desktop=plasma-mobile
 
 # Mesa source directory (relative to this directory, or absolute).
 # This is the mesa-for-android-container dev/adreno-main tree with the

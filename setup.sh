@@ -22,12 +22,4 @@ for f in "${files[@]}"; do
   printf '\n' >>config
 done
 
-git add -A
-if git diff --cached --quiet; then
-  echo "nothing to commit"
-else
-  msg="Update config"
-  (($#)) && msg="Update config: $*"
-  git commit -m "$msg"
-fi
-git push -u origin HEAD
+git submodule update --init --recursive
