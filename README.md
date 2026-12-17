@@ -72,8 +72,9 @@ Edit `config` before building:
 | `kernel_targets="Image qcom/sm7435-xiaomi-garnet.dtb"` | Kernel targets built after configuration. |
 | `fw=/path/to/firmware.tar.gz` | Firmware tarball (e.g. `$HOME/firmware-garnetonly.tar.gz`). Extracted into `<rootfs>/lib/firmware`; it must contain `qcom/sm7435/garnet/wpss.mdt` etc. |
 | `jobs=$(nproc)` | Parallel build jobs. |
-| `rootfs_size=12G` | Image size used only when creating a new rootfs from scratch. |
+| `rootfs_size=auto` | `auto` grows the image during build, shrinks it to its contents + 512 MiB afterwards, and the first-boot service expands it to fill the USB/UFS device it was flashed to. A fixed size like `12G` overrides the build-time size only. |
 | `rootfs_label=garnet-rootfs` | ext4 label for a newly created image. |
+| `desktop=kde` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, or `plasma-mobile`. Phosh installs the greetd config from `files/start-phosh.service`, replacing its `user` line with `rootfs_user`. |
 | `rootfs_release=trixie` | Debian release for debootstrap. |
 | `rootfs_mirror=http://deb.debian.org/debian` | Debian mirror for debootstrap. |
 | `rootfs_user=user`, `rootfs_password=1234` | User created in a fresh rootfs; groups: `sudo audio video render input plugdev netdev bluetooth dialout`. |
@@ -124,10 +125,18 @@ creates the image and bootstraps Debian trixie arm64 with `debootstrap` first.
 5. Installs the Mesa cross-build dependencies (`--no-install-recommends`).
 6. Extracts `fw` into `/lib/firmware`.
 7. Installs `files/garnet-wpss-start` to `/usr/bin/garnet-wpss-start` (0755)
-   and `files/garnet-wpss.service` to `/etc/systemd/system/`, and enables
-   `garnet-wpss`, `tqftpserv`, `pd-mapper`, `qrtr-ns`, `rmtfs`,
-   `NetworkManager`, `ssh`, and `sddm`.
-8. Generates cross wrappers under `build/cross-tools/` pointing at
+   and `files/garnet-wpss.service` to `/etc/systemd/system/`, installs
+   `files/grow-rootfs` + `files/grow-rootfs.service` (first-boot expansion to
+   full device size), and enables `garnet-wpss`, `tqftpserv`, `pd-mapper`,
+   `qrtr-ns`, `rmtfs`, `NetworkManager`, `ssh`, `grow-rootfs`, and the display
+   manager for the selected desktop (`sddm`, `gdm3`, or `greetd`).
+   For `desktop=phosh`, `files/start-phosh.service` is installed as
+   `/etc/greetd/config.toml` with its `user` line set to `rootfs_user`.
+8. Installs the built kernel modules from `build/kernel` into
+   `/lib/modules/<kernelrelease>` (`modules_install`) and runs `depmod`.
+   `./build.sh kernel` also installs modules into an existing rootfs image;
+   `./build.sh` builds the kernel first so the rootfs picks them up.
+9. Generates cross wrappers under `build/cross-tools/` pointing at
    `build/rootfs-mnt`, configures Mesa with:
 
    ```text
@@ -147,10 +156,11 @@ creates the image and bootstraps Debian trixie arm64 with `debootstrap` first.
    -Dgallium-rusticl=false
    ```
 
-9. Compiles with `ninja`, stages to `build/mesa-stage/`, removes stale Debian
-   `libgallium-*.so` and `*_drv_video.so`, copies the staged Mesa into the
-   rootfs, and runs `ldconfig`.
-10. Unmounts the image and runs `e2fsck -f -n`.
+10. Compiles with `ninja`, stages to `build/mesa-stage/`, removes stale Debian
+    `libgallium-*.so` and `*_drv_video.so`, copies the staged Mesa into the
+    rootfs, and runs `ldconfig`.
+11. Unmounts the image and runs `e2fsck -f -n` (auto mode also shrinks the image
+    to its contents + 512 MiB first).
 
 ### Kernel stage
 

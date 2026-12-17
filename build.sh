@@ -49,7 +49,7 @@ kernel_targets="Image dtbs modules"
 jobs=$(nproc)
 fw=/path/to/firmware.tar.gz
 
-rootfs_size=12G
+rootfs_size=auto
 rootfs_label=garnet-rootfs
 rootfs_release=trixie
 rootfs_mirror=http://deb.debian.org/debian
@@ -57,6 +57,7 @@ rootfs_user=user
 rootfs_password=1234
 rootfs_locales="en_US.UTF-8 ru_RU.UTF-8"
 rootfs_lang=en_US.UTF-8
+desktop=kde
 
 mesa_src=mesa-adreno710
 
@@ -126,6 +127,14 @@ while (($#)); do
             ;;
     esac
 done
+
+case "${desktop}" in
+    kde|plasma|kde-plasma) DESKTOP=kde ;;
+    gnome) DESKTOP=gnome ;;
+    phosh) DESKTOP=phosh ;;
+    plasma-mobile|plasmamobile|plasma_mobile) DESKTOP=plasma-mobile ;;
+    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile)" ;;
+esac
 
 # ---------------------------------------------------------------------------
 # Resolved paths (all generated files live under OUT_DIR)
@@ -259,12 +268,45 @@ write_rootfs_file() {
 # ---------------------------------------------------------------------------
 # Rootfs setup
 # ---------------------------------------------------------------------------
-BASE_KDE_PKGS=(
+BASE_PKGS=(
     systemd-sysv dbus sudo locales console-setup openssh-server
-    network-manager plasma-nm plasma-pa
-    tqftpserv qrtr-tools rmtfs protection-domain-mapper
-    kde-plasma-desktop sddm kwin-wayland kwin-x11 xserver-xorg konsole dolphin
+    network-manager tqftpserv qrtr-tools rmtfs protection-domain-mapper
+    kmod e2fsprogs cloud-guest-utils
 )
+
+case "$DESKTOP" in
+    kde)
+        DESKTOP_LABEL="KDE Plasma"
+        DISPLAY_MANAGER=sddm.service
+        DESKTOP_PKGS=(
+            plasma-nm plasma-pa kde-plasma-desktop sddm kwin-wayland kwin-x11
+            xserver-xorg konsole dolphin
+        )
+        ;;
+    gnome)
+        DESKTOP_LABEL="GNOME"
+        DISPLAY_MANAGER=gdm3.service
+        DESKTOP_PKGS=(
+            gnome-core gdm3 gnome-tweaks network-manager-gnome xserver-xorg
+        )
+        ;;
+    phosh)
+        DESKTOP_LABEL="Phosh"
+        DISPLAY_MANAGER=greetd.service
+        DESKTOP_PKGS=(
+            phosh-core phosh-full phosh-mobile-settings phosh-tour
+            phosh-osk-stub greetd xwayland
+        )
+        ;;
+    plasma-mobile)
+        DESKTOP_LABEL="Plasma Mobile"
+        DISPLAY_MANAGER=sddm.service
+        DESKTOP_PKGS=(
+            plasma-mobile plasma-nm plasma-pa plasma-workspace sddm
+            kwin-wayland konsole
+        )
+        ;;
+esac
 
 MESA_DEPS=(
     libdrm-dev libudev-dev libwayland-dev wayland-protocols libwayland-egl-backend-dev
@@ -303,6 +345,41 @@ package_installed() {
     in_chroot dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -qx 'install ok installed'
 }
 
+rootfs_size_is_auto() {
+    [[ "$rootfs_size" == "auto" ]]
+}
+
+ensure_rootfs_free_space() {
+    local need_kb=$1 avail src
+    rootfs_size_is_auto || return 0
+    while :; do
+        avail=$(df -Pk "$ROOTFS_MNT" | awk 'NR == 2 { print $4 }')
+        (( avail >= need_kb )) && break
+        info "Rootfs free space low (${avail} KiB), growing image by 4 GiB"
+        as_root truncate -s "+$((4 * 1024 * 1024 * 1024))" "$ROOTFS_IMG"
+        src=$(findmnt -n -o SOURCE --target "$ROOTFS_MNT")
+        [[ -b "$src" ]] || die "cannot determine loop device for $ROOTFS_MNT"
+        as_root resize2fs "$src" >/dev/null
+    done
+}
+
+shrink_rootfs_image() {
+    rootfs_size_is_auto || return 0
+    info "Shrinking rootfs image to its contents"
+    as_root e2fsck -fy "$ROOTFS_IMG" >/dev/null 2>&1 || true
+    as_root resize2fs -M "$ROOTFS_IMG" >/dev/null
+
+    local block_count block_size new_bytes
+    block_count=$(as_root dumpe2fs -h "$ROOTFS_IMG" 2>/dev/null |
+        awk -F: '/^Block count:/ { gsub(/ /, "", $2); print $2 }')
+    block_size=$(as_root dumpe2fs -h "$ROOTFS_IMG" 2>/dev/null |
+        awk -F: '/^Block size:/ { gsub(/ /, "", $2); print $2 }')
+    [[ -n "$block_count" && -n "$block_size" ]] || die "could not read rootfs ext4 geometry"
+    new_bytes=$(( (block_count + (512 * 1024 * 1024 + block_size - 1) / block_size) * block_size ))
+    as_root truncate -s "$new_bytes" "$ROOTFS_IMG"
+    as_root resize2fs "$ROOTFS_IMG" >/dev/null
+}
+
 ensure_packages() {
     local label=$1
     shift
@@ -324,6 +401,7 @@ ensure_packages() {
         return 0
     fi
 
+    ensure_rootfs_free_space $((8 * 1024 * 1024))
     info "$label: installing ${#missing[@]} missing package(s)"
     in_chroot apt-get update
     in_chroot apt-get install -y "${apt_opts[@]}" "${pkgs[@]}"
@@ -377,15 +455,78 @@ install_firmware() {
         die "firmware tarball does not provide qcom/sm7435/garnet/wpss.mdt"
 }
 
+install_desktop_files() {
+    if [[ "$DESKTOP" == phosh ]]; then
+        info "Installing Phosh greetd config for user $rootfs_user"
+        mkdir -p "$TMP_DIR"
+        sed "s|^user[[:space:]]*=.*|user = \"$rootfs_user\"|" \
+            "$PROJECT_DIR/files/start-phosh.service" >"$TMP_DIR/start-phosh.service"
+        as_root install -D -m 0644 "$TMP_DIR/start-phosh.service" \
+            "$ROOTFS_MNT/etc/greetd/config.toml"
+    fi
+}
+
+install_grow_rootfs() {
+    info "Installing first-boot rootfs growth service"
+    as_root install -D -m 0755 "$PROJECT_DIR/files/grow-rootfs" \
+        "$ROOTFS_MNT/usr/bin/grow-rootfs"
+    as_root install -D -m 0644 "$PROJECT_DIR/files/grow-rootfs.service" \
+        "$ROOTFS_MNT/etc/systemd/system/grow-rootfs.service"
+}
+
 install_wpss() {
     info "Installing WPSS startup script and service"
     as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wpss-start" \
         "$ROOTFS_MNT/usr/bin/garnet-wpss-start"
     as_root install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
         "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service"
+
+    local dm
+    for dm in sddm.service gdm3.service greetd.service; do
+        [[ "$dm" == "$DISPLAY_MANAGER" ]] && continue
+        if in_chroot systemctl is-enabled "$dm" >/dev/null 2>&1; then
+            in_chroot systemctl disable "$dm" >/dev/null 2>&1 || true
+        fi
+    done
     in_chroot systemctl enable \
         garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service \
-        rmtfs.service NetworkManager.service ssh.service sddm.service
+        rmtfs.service NetworkManager.service ssh.service grow-rootfs.service \
+        "$DISPLAY_MANAGER"
+    in_chroot systemctl set-default graphical.target
+}
+
+install_kernel_modules() {
+    if [[ ! -f "$KERNEL_OUT/modules.order" && ! -f "$KERNEL_OUT/modules.builtin" ]]; then
+        info "Kernel modules not built in $KERNEL_OUT; skipping kernel module install"
+        return 0
+    fi
+
+    local ksrc=$kernel_src
+    if [[ "$ksrc" != /* ]]; then
+        ksrc="$PROJECT_DIR/$ksrc"
+    fi
+    [[ -d "$ksrc" ]] || die "kernel source not found: $ksrc (set kernel_src= in config)"
+
+    local -a env_arr
+    read -r -a env_arr <<<"$envs"
+
+    local krel
+    if [[ -f "$KERNEL_OUT/include/config/kernel.release" ]]; then
+        krel=$(cat "$KERNEL_OUT/include/config/kernel.release")
+    else
+        krel=$(cd "$ksrc" && env "${env_arr[@]}" make O="$KERNEL_OUT" -s kernelrelease)
+    fi
+    [[ -n "$krel" ]] || die "could not determine kernel release"
+
+    info "Installing kernel modules for $krel into rootfs"
+    as_root rm -rf "$ROOTFS_MNT/lib/modules/$krel"
+    (cd "$ksrc" && as_root env "${env_arr[@]}" make O="$KERNEL_OUT" \
+        INSTALL_MOD_PATH="$ROOTFS_MNT" INSTALL_MOD_STRIP=1 DEPMOD=true \
+        modules_install)
+    # Host-side build/source symlinks are meaningless inside the rootfs.
+    as_root rm -f "$ROOTFS_MNT/lib/modules/$krel/build" \
+        "$ROOTFS_MNT/lib/modules/$krel/source"
+    in_chroot depmod -a "$krel"
 }
 
 # ---------------------------------------------------------------------------
@@ -531,8 +672,10 @@ build_rootfs() {
     fi
 
     if [[ ! -f "$ROOTFS_IMG" ]]; then
-        info "Creating new rootfs image $ROOTFS_IMG ($rootfs_size)"
-        truncate -s "$rootfs_size" "$ROOTFS_IMG"
+        local create_size=$rootfs_size
+        rootfs_size_is_auto && create_size=8G
+        info "Creating new rootfs image $ROOTFS_IMG ($create_size, auto-grown as needed)"
+        truncate -s "$create_size" "$ROOTFS_IMG"
         mkfs.ext4 -q -F -L "$rootfs_label" "$ROOTFS_IMG"
         mount_rootfs
         info "Bootstrapping $rootfs_release/arm64 with debootstrap"
@@ -549,17 +692,22 @@ build_rootfs() {
     fi
 
     configure_base_files
-    ensure_packages "Base + KDE Plasma" "${BASE_KDE_PKGS[@]}"
+    ensure_packages "Base system" "${BASE_PKGS[@]}"
+    ensure_packages "Desktop: $DESKTOP_LABEL" "${DESKTOP_PKGS[@]}"
     configure_user
     configure_locales
     ensure_packages "Mesa build dependencies" --no-install-recommends "${MESA_DEPS[@]}"
     install_firmware
+    install_desktop_files
+    install_grow_rootfs
     install_wpss
+    install_kernel_modules
     build_and_install_mesa
 
     info "Syncing and unmounting rootfs"
     as_root sync
     cleanup_rootfs_mounts
+    shrink_rootfs_image
 
     info "Checking rootfs filesystem"
     as_root e2fsck -f -n "$ROOTFS_IMG"
@@ -619,12 +767,23 @@ build_kernel() {
             "$KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb"
     fi
     info "Kernel artifacts in $KERNEL_ARTIFACTS"
+
+    if [[ -f "$ROOTFS_IMG" ]]; then
+        info "Installing kernel modules into existing rootfs image"
+        mkdir -p "$OUT_DIR" "$TMP_DIR"
+        mount_rootfs
+        setup_chroot_mounts
+        install_kernel_modules
+        as_root sync
+        cleanup_rootfs_mounts
+        as_root e2fsck -f -n "$ROOTFS_IMG"
+    fi
 }
 
 case "$COMMAND" in
     all)
-        build_rootfs
         build_kernel
+        build_rootfs
         ;;
     rootfs)
         build_rootfs
