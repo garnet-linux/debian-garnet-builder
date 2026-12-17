@@ -350,15 +350,18 @@ rootfs_size_is_auto() {
 }
 
 ensure_rootfs_free_space() {
-    local need_kb=$1 avail src
+    local need_kb=$1 avail src tries=0
     rootfs_size_is_auto || return 0
     while :; do
         avail=$(df -Pk "$ROOTFS_MNT" | awk 'NR == 2 { print $4 }')
         (( avail >= need_kb )) && break
+        (( ++tries <= 32 )) || die "could not grow rootfs image enough"
         info "Rootfs free space low (${avail} KiB), growing image by 4 GiB"
         as_root truncate -s "+$((4 * 1024 * 1024 * 1024))" "$ROOTFS_IMG"
         src=$(findmnt -n -o SOURCE --target "$ROOTFS_MNT")
         [[ -b "$src" ]] || die "cannot determine loop device for $ROOTFS_MNT"
+        # The loop device keeps its old size after truncating the backing file.
+        as_root losetup -c "$src"
         as_root resize2fs "$src" >/dev/null
     done
 }
