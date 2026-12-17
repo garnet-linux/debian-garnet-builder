@@ -21,7 +21,7 @@ jobs=$(nproc)
 # Firmware tarball. Its contents are extracted into <rootfs>/lib/firmware.
 fw=linux-firmware-garnet.tar.gz
 
-# busybox binary for the recovery initramfs (built by initrd.sh).
+# busybox binary for the recovery initramfs (built by build.sh).
 # The download is cached as <output>/busybox and installed as bin/busybox.
 busybox_link=https://github.com/xerta555/Busybox-Binaries/raw/refs/heads/master/busybox-arm64
 
@@ -45,3 +45,13 @@ desktop=plasma-mobile
 # This is the mesa-for-android-container dev/adreno-main tree with the
 # Adreno 710 support and the "no default zink" EGL fix.
 mesa_src=mesa-adreno710
+
+# Rootfs overlay directory (relative to project or absolute); copied on top
+# of everything else in the rootfs.
+overlay=overlay
+
+# Extra packages to install into the rootfs (space-separated).
+additional_pkgs=""
+
+# u-boot source tree (git submodule).
+uboot_src=u-boot

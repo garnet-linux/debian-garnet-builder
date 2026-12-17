@@ -11,7 +11,10 @@ if (($#)); then
     files+=("$f")
   done
 else
-  mapfile -t files < <(find configs -maxdepth 1 -type f -print | sort)
+  mapfile -t files < <(find configs -maxdepth 1 -type f ! -name default -print | sort)
+  if [[ -f configs/default ]]; then
+    files+=("configs/default")
+  fi
   ((${#files[@]})) || { echo "no configs found in configs/" >&2; exit 1; }
 fi
 
