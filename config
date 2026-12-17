@@ -1,8 +1,9 @@
+# --- configs/default ---
 # Builder configuration for the Redmi Note 13 Pro 5G (garnet / SM7435)
 # Debian trixie arm64 rootfs + kernel builder.
 
 # Kernel source tree and kbuild output settings.
-kernel_src=/path/to/linux
+kernel_src=/home/user/.local/linux
 # garnet-display-panel.config is required after defconfig.
 configs="defconfig garnet-display-panel.config"
 # Top-level output directory (relative to the project directory, or absolute).
@@ -15,7 +16,7 @@ kernel_targets="Image dtbs modules"
 jobs=$(nproc)
 
 # Firmware tarball. Its contents are extracted into <rootfs>/lib/firmware.
-fw=/path/to/firmware.tar.gz
+fw=firmware-garnetonly.tar.gz
 
 # Rootfs image settings.
 # auto = grow while building, shrink to contents + 512M afterwards, and expand
@@ -31,9 +32,10 @@ rootfs_locales="en_US.UTF-8 ru_RU.UTF-8"
 rootfs_lang=en_US.UTF-8
 
 # Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile.
-desktop=kde
+desktop=phosh
 
 # Mesa source directory (relative to this directory, or absolute).
 # This is the mesa-for-android-container dev/adreno-main tree with the
 # Adreno 710 support and the "no default zink" EGL fix.
 mesa_src=mesa-adreno710
+
