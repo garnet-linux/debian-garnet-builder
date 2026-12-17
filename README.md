@@ -41,8 +41,10 @@ rootfs-debian/
 │   ├── extlinux.conf         # extlinux config for linux-boot.img
 │   ├── garnet-wpss-start     # WPSS remoteproc startup script
 │   ├── garnet-wpss.service   # systemd unit for WPSS
+│   ├── greetd-plasma-mobile.toml # greetd autologin config for Plasma Mobile
 │   ├── grow-rootfs           # first-boot rootfs growth script
 │   ├── grow-rootfs.service   # systemd unit for grow-rootfs
+│   ├── plasma-mobile-session # waits for user session and starts Plasma Mobile
 │   └── start-phosh.service   # greetd config for Phosh
 ├── linux/                    # Linux kernel submodule
 ├── mesa-adreno710/           # Mesa submodule
@@ -181,10 +183,10 @@ arm64 with `debootstrap` first.
      `/usr/bin/plasma-mobile-session` and `files/greetd-plasma-mobile.toml`
      as `/etc/greetd/config.toml` (with `user` replaced by `rootfs_user`),
      using `initial_session` on VT 7 to run `/usr/bin/plasma-mobile-session`
-     as `rootfs_user`. The wrapper waits for the logind/systemd user session,
-     sets the systemd user bus address, and starts `startplasmamobile`; it
-     also writes `/home/<rootfs_user>/.config/kscreenlockerrc` with
-     `LockOnStart=true`.
+     as `rootfs_user` (VT 7 keeps `getty@tty1` free for manual login). The
+     wrapper waits for the logind/systemd user session, sets the systemd user
+     bus address, and starts `startplasmamobile`; it also writes
+     `/home/<rootfs_user>/.config/kscreenlockerrc` with `LockOnStart=true`.
 8. Installs `files/garnet-wpss-start`, `files/garnet-wpss.service`, and
    `files/grow-rootfs` + `files/grow-rootfs.service` (first-boot expansion to
    full device size), and enables the required systemd services including the
