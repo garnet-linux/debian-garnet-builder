@@ -1,3 +1,6 @@
 [submodule "mesa-adreno710"]
 	path = mesa-adreno710
 	url = https://github.com/garnet-linux/mesa-adreno710.git
+[submodule "linux"]
+	path = linux
+	url = https://github.com/garnet-linux/linux.git
