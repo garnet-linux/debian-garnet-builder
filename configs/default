@@ -2,20 +2,24 @@
 # Debian trixie arm64 rootfs + kernel builder.
 
 # Kernel source tree and kbuild output settings.
-kernel_src=/path/to/kernel
+kernel_src=linux
+
 # garnet-display-panel.config is required after defconfig.
 configs="defconfig garnet-display-panel.config"
+
 # Top-level output directory (relative to the project directory, or absolute).
 # Everything produced by build.sh goes under this directory.
 output=build
+
 # Environment passed to kbuild.
 envs="ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-"
+
 # Kernel targets built after configuration.
 kernel_targets="Image dtbs modules"
 jobs=$(nproc)
 
 # Firmware tarball. Its contents are extracted into <rootfs>/lib/firmware.
-fw=firmware-garnetonly.tar.gz
+fw=linux-firmware-garnet.tar.gz
 
 # Rootfs image settings.
 # auto = grow while building, shrink to contents + 512M afterwards, and expand
@@ -27,7 +31,7 @@ rootfs_release=trixie
 rootfs_mirror=http://deb.debian.org/debian
 rootfs_user=user
 rootfs_password=1234
-rootfs_locales="en_US.UTF-8 ru_RU.UTF-8"
+rootfs_locales="en_US.UTF-8"
 rootfs_lang=en_US.UTF-8
 
 # Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile.
