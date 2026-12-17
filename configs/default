@@ -23,7 +23,7 @@ fw=linux-firmware-garnet.tar.gz
 
 # busybox binary for the recovery initramfs (built by build.sh).
 # The download is cached as <output>/busybox and installed as bin/busybox.
-busybox_link=https://github.com/xerta555/Busybox-Binaries/raw/refs/heads/master/busybox-arm64
+busybox_link=https://github.com/shutingrz/busybox-static-binaries-fat/raw/refs/heads/main/busybox-aarch64-linux-gnu
 
 # Directory copied on top of the staged recovery initramfs (relative to project
 # or absolute).
