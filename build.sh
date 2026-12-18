@@ -449,6 +449,8 @@ BASE_PKGS=(
     kmod e2fsprogs cloud-guest-utils
 )
 
+DESKTOP_APT_OPTS=()
+
 case "$DESKTOP" in
     kde)
         DESKTOP_LABEL="KDE Plasma"
@@ -476,9 +478,14 @@ case "$DESKTOP" in
     plasma-mobile)
         DESKTOP_LABEL="Plasma Mobile"
         DISPLAY_MANAGER=greetd.service
+        # Avoid desktop-only Recommends (plasma-desktop via kwin-common, which
+        # pulls systemsettings, plasma-welcome, kwalletmanager, Discover, ...).
+        DESKTOP_APT_OPTS=(--no-install-recommends)
         DESKTOP_PKGS=(
             plasma-mobile plasma-nm plasma-pa plasma-workspace greetd
-            kwin-wayland qmlkonsole dolphin xwayland
+            kwin-wayland qmlkonsole xwayland plasma-mobile-tweaks
+            plasma-workspace-wallpapers bluedevil hfd-service iio-sensor-proxy
+            kscreen kio-extras
         )
         ;;
 esac
@@ -578,6 +585,31 @@ ensure_packages() {
     info "$label: installing ${#missing[@]} missing package(s)"
     in_chroot apt-get update
     in_chroot apt-get install -y "${apt_opts[@]}" "${pkgs[@]}"
+}
+
+cleanup_plasma_mobile_packages() {
+    local p
+    local -a pc_pkgs=(
+        plasma-desktop plasma-desktop-data plasma-desktop-doc plasma-welcome
+        plasma-workspace-doc systemsettings kinfocenter khelpcenter
+        kwalletmanager libpam-kwallet5 kde-config-sddm kde-config-gtk-style
+        kde-config-updates plasma5-integration plasma-browser-integration
+        plasma-discover plasma-discover-common plasma-discover-backend-fwupd
+        plasma-disks plasma-firewall plasma-systemmonitor plasma-thunderbolt
+        plasma-vault kde-spectacle kdeconnect kwrited kmenuedit ksshaskpass
+        kgamma kdegraphics-thumbnailers kdenetwork-filesharing ffmpegthumbs
+        xdg-desktop-portal-gtk breeze-gtk-theme
+        dolphin dolphin-data dolphin-doc dolphin-plugins
+    )
+    local -a installed=()
+    for p in "${pc_pkgs[@]}"; do
+        package_installed "$p" && installed+=("$p")
+    done
+    ((${#installed[@]})) || return 0
+
+    info "Removing desktop-only packages from Plasma Mobile rootfs"
+    in_chroot apt-get purge -y "${installed[@]}"
+    in_chroot apt-get autoremove -y
 }
 
 configure_user() {
@@ -686,13 +718,7 @@ install_grow_rootfs() {
         "$ROOTFS_MNT/etc/systemd/system/grow-rootfs.service"
 }
 
-install_wpss() {
-    info "Installing WPSS startup script and service"
-    as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wpss-start" \
-        "$ROOTFS_MNT/usr/bin/garnet-wpss-start"
-    as_root install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
-        "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service"
-
+install_services() {
     local dm
     for dm in sddm.service gdm3.service greetd.service; do
         [[ "$dm" == "$DISPLAY_MANAGER" ]] && continue
@@ -701,7 +727,7 @@ install_wpss() {
         fi
     done
     in_chroot systemctl enable \
-        garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service \
+        tqftpserv.service pd-mapper.service qrtr-ns.service \
         rmtfs.service NetworkManager.service ssh.service grow-rootfs.service \
         "$DISPLAY_MANAGER"
     in_chroot systemctl set-default graphical.target
@@ -926,7 +952,11 @@ build_rootfs() {
 
     configure_base_files
     ensure_packages "Base system" "${BASE_PKGS[@]}"
-    ensure_packages "Desktop: $DESKTOP_LABEL" "${DESKTOP_PKGS[@]}"
+    ensure_packages "Desktop: $DESKTOP_LABEL" "${DESKTOP_APT_OPTS[@]}" "${DESKTOP_PKGS[@]}"
+    if [[ "$DESKTOP" == plasma-mobile ]]; then
+        in_chroot apt-mark manual "${DESKTOP_PKGS[@]}" >/dev/null
+        cleanup_plasma_mobile_packages
+    fi
     if [[ -n "${additional_pkgs:-}" ]]; then
         read -r -a extra_pkgs_arr <<<"$additional_pkgs"
         ensure_packages "Additional packages" "${extra_pkgs_arr[@]}"
@@ -937,7 +967,7 @@ build_rootfs() {
     install_firmware
     install_desktop_files
     install_grow_rootfs
-    install_wpss
+    install_services
     install_kernel_modules
     build_and_install_mesa
     install_overlay
