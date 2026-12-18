@@ -485,7 +485,7 @@ case "$DESKTOP" in
         # Only block Plasma Welcome and the KWallet manager/PAM integration.
         # kwallet6 itself is a hard dependency of plasma-workspace/plasma-nm.
         PLASMA_MOBILE_BLOCKED_PKGS=(
-            plasma-welcome kwalletmanager libpam-kwallet5
+            plasma-welcome kwalletmanager libpam-kwallet5 libpam-kwallet-common
         )
         ;;
 esac
@@ -685,6 +685,12 @@ install_desktop_files() {
             write_rootfs_file "/home/$rootfs_user/.config/kscreenlockerrc" 0644 \
 "[Daemon]
 LockOnStart=true
+"
+            info "Disabling KWallet so it does not prompt when connecting to Wi-Fi"
+            write_rootfs_file "/home/$rootfs_user/.config/kwalletrc" 0644 \
+"[Wallet]
+Enabled=false
+First Use=false
 "
             in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
             ;;
