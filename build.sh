@@ -692,6 +692,9 @@ LockOnStart=true
 Enabled=false
 First Use=false
 "
+            info "Installing no-op generic OSD for the Plasma Mobile shell"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/plasma-mobile-noop-osd.qml" \
+                "$ROOTFS_MNT/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/osd/Osd.qml"
             in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
             ;;
     esac

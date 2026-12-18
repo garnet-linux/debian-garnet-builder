@@ -44,7 +44,8 @@ rootfs-debian/
 │   ├── greetd-plasma-mobile.toml # greetd autologin config for Plasma Mobile
 │   ├── grow-rootfs           # first-boot rootfs growth script
 │   ├── grow-rootfs.service   # systemd unit for grow-rootfs
-│   ├── plasma-mobile-session # waits for user session and starts Plasma Mobile
+│   ├── plasma-mobile-noop-osd.qml # invisible generic OSD for the Plasma Mobile shell
+├── plasma-mobile-session # waits for user session and starts Plasma Mobile
 │   └── start-phosh.service   # greetd config for Phosh
 ├── linux/                    # Linux kernel submodule
 ├── mesa-adreno710/           # Mesa submodule
