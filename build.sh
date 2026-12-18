@@ -482,16 +482,10 @@ case "$DESKTOP" in
             plasma-mobile plasma-nm plasma-pa plasma-workspace greetd
             kwin-wayland qmlkonsole xwayland dolphin angelfish plasma-discover
         )
-        # Desktop-only packages that must never be pulled in by Recommends
-        # (kwin-common recommends plasma-desktop, which drags in the PC stack).
-        PLASMA_MOBILE_PC_PKGS=(
-            plasma-desktop plasma-desktop-data plasma-desktop-doc plasma-welcome
-            plasma-workspace-doc systemsettings kinfocenter khelpcenter
-            kwalletmanager libpam-kwallet5 kde-config-sddm kde-config-gtk-style
-            kde-config-updates plasma5-integration plasma-browser-integration
-            plasma-disks plasma-firewall plasma-systemmonitor plasma-thunderbolt
-            plasma-vault kde-spectacle kdeconnect kwrited kmenuedit ksshaskpass
-            kgamma xdg-desktop-portal-gtk breeze-gtk-theme
+        # Only block Plasma Welcome and the KWallet manager/PAM integration.
+        # kwallet6 itself is a hard dependency of plasma-workspace/plasma-nm.
+        PLASMA_MOBILE_BLOCKED_PKGS=(
+            plasma-welcome kwalletmanager libpam-kwallet5
         )
         ;;
 esac
@@ -529,7 +523,7 @@ deb-src http://deb.debian.org/debian-security trixie-security main contrib non-f
     local apt_pin=/etc/apt/preferences.d/plasma-mobile-no-desktop
     if [[ "$DESKTOP" == plasma-mobile ]]; then
         local pin_content="" p
-        for p in "${PLASMA_MOBILE_PC_PKGS[@]}"; do
+        for p in "${PLASMA_MOBILE_BLOCKED_PKGS[@]}"; do
             pin_content+="Package: $p
 Pin: release *
 Pin-Priority: -1
@@ -610,7 +604,7 @@ ensure_packages() {
 cleanup_plasma_mobile_packages() {
     local p
     local -a installed=()
-    for p in "${PLASMA_MOBILE_PC_PKGS[@]}"; do
+    for p in "${PLASMA_MOBILE_BLOCKED_PKGS[@]}"; do
         package_installed "$p" && installed+=("$p")
     done
     ((${#installed[@]})) || return 0
