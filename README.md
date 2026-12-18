@@ -38,7 +38,7 @@ rootfs-debian/
 ├── initramfs-overlay/        # overlay copied on top of the staged initramfs (adsp firmware)
 ├── overlay/                  # optional rootfs overlay copied on top of everything
 ├── files/
-│   ├── extlinux.conf         # extlinux config for linux-boot.img
+│   ├── extlinux.conf         # extlinux config for the boot partition
 │   ├── garnet-wpss-start     # WPSS remoteproc startup script
 │   ├── garnet-wpss.service   # systemd unit for WPSS
 │   ├── greetd-plasma-mobile.toml # greetd autologin config for Plasma Mobile
@@ -50,16 +50,16 @@ rootfs-debian/
 ├── mesa-adreno710/           # Mesa submodule
 ├── u-boot/                   # U-Boot submodule
 └── build/                    # all generated outputs live here
-    ├── rootfs.img            # Debian trixie arm64 rootfs image
+    ├── debian-garnet.img     # GPT disk image (boot + rootfs partitions)
     ├── initramfs.img         # recovery initramfs
     ├── u-boot.img            # Android boot image containing U-Boot
-    ├── linux-boot.img        # FAT32 boot image (kernel/DTB/initrd/extlinux)
+    ├── linux-boot_mnt/       # temporary FAT32 boot partition mount point
     ├── mesa-build/           # Mesa cross build tree
     ├── mesa-stage/           # staged Mesa install
     ├── cross-tools/          # generated cross wrappers / meson cross file
     ├── kernel/               # kbuild O= output
     ├── kernel-artifacts/     # Image + DTB copies
-    └── rootfs-mnt/           # temporary loop mount point
+    └── rootfs_mnt/           # temporary rootfs partition mount point
 ```
 
 ## Host requirements
@@ -74,11 +74,11 @@ sudo apt install debootstrap qemu-user-static binfmt-support \
     android-sdk-libsparse-utils
 ```
 
-`mkbootimg` is required for `uboot` and `mkfs.vfat` for `linux-boot.img`
-(`mtools` is optional; the bios mounts the FAT image with a loop mount when
-`mcopy`/`mmd` are unavailable). Sudo is used for loop mounts, chroot
-operations, and installing files into the rootfs image. Run `./build.sh` as a
-normal user (not with `sudo`), so host build outputs stay owned by the user.
+`mkbootimg` is required for `uboot`; `mkfs.vfat`, `mkfs.ext4`, `sfdisk`, and
+`losetup` (all with `--partscan`) are used to create and loop-mount the GPT
+image `debian-garnet.img` directly. Sudo is used for `losetup`, loop mounts,
+chroot operations, and filesystem formatting. Run `./build.sh` as a normal
+user (not with `sudo`), so host build outputs stay owned by the user.
 
 ## Setup and configuration
 
@@ -110,8 +110,9 @@ The configuration parameters are:
 | `jobs=$(nproc)` | Parallel build jobs. |
 | `busybox_link=...` | Busybox binary for the recovery initramfs (cached as `<output>/busybox` and installed as `bin/busybox`). |
 | `initramfs_overlay=initramfs-overlay` | Directory copied on top of the staged recovery initramfs (contains the ADSP firmware files). |
-| `rootfs_size=auto` | `auto` grows the image during build, shrinks it to its contents + 512 MiB afterwards, and the first-boot service expands it to fill the USB/UFS device it was flashed to. A fixed size like `12G` overrides the build-time size only. |
-| `rootfs_label=garnet-rootfs` | ext4 label for a newly created image. |
+| `rootfs_size=auto` | `auto` uses a 16G rootfs partition during the build, shrinks it to contents + 512 MiB afterwards, and the first-boot service expands it to fill the USB/UFS device. A fixed size like `12G` overrides the build-time size only. |
+| `boot_part_size=256M` | Size of the GPT boot partition (FAT32, kernel/DTB/initramfs/extlinux); accepts `K`/`M`/`G` sizes. |
+| `rootfs_label=rootfs` | ext4 label for a newly created rootfs image (also used by `root=LABEL=rootfs` in extlinux). |
 | `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, or `plasma-mobile`. Phosh installs its greetd config from `files/start-phosh.service`; Plasma Mobile uses a greetd autologin (`initial_session`) config on VT 7 running `files/plasma-mobile-session`, which waits for the systemd user manager, selects the user bus, and starts `startplasmamobile`; it also sets `LockOnStart=true` in `kscreenlockerrc`. |
 | `rootfs_release=trixie` | Debian release for debootstrap. |
 | `rootfs_mirror=http://deb.debian.org/debian` | Debian mirror for debootstrap. |
@@ -143,7 +144,7 @@ The configuration parameters are:
 # Build U-Boot and create build/u-boot.img
 ./build.sh uboot
 
-# Create build/linux-boot.img (kernel + DTB + initramfs + extlinux)
+# Update the boot partition inside build/debian-garnet.img (kernel + DTB + initramfs + extlinux)
 ./build.sh bootimg
 
 # Recreate the rootfs from debootstrap instead of updating the existing image
@@ -157,13 +158,15 @@ The configuration parameters are:
 ./build.sh --jobs 8
 ```
 
-`./build.sh` does **not** start from zero when `build/rootfs.img` already
-exists: it mounts the image read-write, skips already installed package groups,
-extracts firmware, installs the WPSS files/service, compiles Mesa if needed,
-installs Mesa into the rootfs, applies the overlay, runs `ldconfig`, then
-unmounts and checks the filesystem. If the image does not exist (or
-`--from-scratch` is given), it creates the image and bootstraps Debian trixie
-arm64 with `debootstrap` first.
+`./build.sh` does **not** start from zero when `build/debian-garnet.img`
+already exists: it attaches the GPT image with `losetup --partscan`, mounts the
+rootfs partition on `build/rootfs_mnt`, skips already installed package
+groups, extracts firmware, installs the WPSS files/service, compiles Mesa if
+needed, installs Mesa into the rootfs, applies the overlay, runs `ldconfig`,
+then unmounts, checks the filesystem, and returns the auto-sized image to its
+compact size. If the image does not exist (or `--from-scratch` is given), it
+creates/formats the GPT partitions and bootstraps Debian trixie arm64 with
+`debootstrap` first.
 
 ### What the rootfs stage does
 
@@ -194,7 +197,7 @@ arm64 with `debootstrap` first.
 9. Installs the built kernel modules from `build/kernel` into
    `/lib/modules/<kernelrelease>` (`modules_install`) and runs `depmod`.
 10. Generates cross wrappers under `build/cross-tools/` pointing at
-    `build/rootfs-mnt`, configures Mesa with:
+    `build/rootfs_mnt`, configures Mesa with:
 
     ```text
     --prefix=/usr --libdir=lib/aarch64-linux-gnu
@@ -244,12 +247,13 @@ The full kbuild tree remains in `build/kernel/`.
   `build/u-boot/`:
   `xiaomi_garnet_defconfig qcom-phone.config`, then `make`, then
   `mkbootimg --header_version 4`.
-- `build/linux-boot.img` is a FAT32 image sized to fit its contents (minimum
-  64 MiB) and containing:
-  - `/vmlinuz` (kernel `Image`)
-  - `/sm7435-xiaomi-garnet.dtb`
-  - `/initramfs.img`
-  - `/extlinux/extlinux.conf` (from `files/extlinux.conf`)
+- `build/debian-garnet.img` is a GPT disk image with two partitions:
+  - partition 1, GPT name `boot`: a FAT32 filesystem (`boot_part_size`, default
+    256 MiB; label `boot`) containing `/vmlinuz` (kernel `Image`),
+    `/sm7435-xiaomi-garnet.dtb`, `/initramfs.img`, and
+    `/extlinux/extlinux.conf` (from `files/extlinux.conf`)
+  - partition 2, GPT name `rootfs`: the ext4 root filesystem (label `rootfs`,
+    mounted via `root=PARTLABEL=rootfs`)
 
 ## Mesa source (`mesa-adreno710`)
 
@@ -268,7 +272,9 @@ create a Zink screen and falling back to softpipe/Kopper.
 
 ## Using the image
 
-The resulting root filesystem is `build/rootfs.img` (ext4, label
-`garnet-rootfs`). The USB rootfs is a separate mounted ext4 partition; the
-builder does not overwrite it. If updating a mounted USB rootfs, copy the
-relevant rootfs contents with `cp -a` (do not use `dd`).
+The resulting image is `build/debian-garnet.img` (GPT). Write it to a USB
+stick or UFS device with `dd`; it contains the FAT32 `boot` partition
+(configured by `boot_part_size`) and the ext4 `rootfs` partition (label
+`rootfs`). The first-boot service expands the rootfs partition and filesystem
+to fill the device it was flashed to. When updating a mounted rootfs instead,
+copy the relevant rootfs contents with `cp -a` (do not use `dd`).

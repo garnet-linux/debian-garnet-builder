@@ -25,7 +25,7 @@ Commands:
   kernel    Configure and build the kernel using configs/envs from config
   initrd    Build the recovery initramfs (<output>/initramfs.img)
   uboot     Build u-boot and create <output>/u-boot.img
-  bootimg   Create the FAT32 <output>/linux-boot.img
+  bootimg   Populate the boot partition in <output>/debian-garnet.img
 
 Options:
   -c, --config FILE       Use an alternate config file (default: ./config)
@@ -145,20 +145,29 @@ else
     OUT_DIR=$output
 fi
 
-ROOTFS_IMG="$OUT_DIR/rootfs.img"
-ROOTFS_MNT="$OUT_DIR/rootfs-mnt"
+TMP_DIR="$OUT_DIR/.tmp"
+ROOTFS_MNT="$OUT_DIR/rootfs_mnt"
+BOOT_MNT="$OUT_DIR/linux-boot_mnt"
 CROSS_DIR="$OUT_DIR/cross-tools"
 MESA_BUILD_DIR="$OUT_DIR/mesa-build"
 MESA_STAGE_DIR="$OUT_DIR/mesa-stage"
 KERNEL_OUT="$OUT_DIR/kernel"
 KERNEL_ARTIFACTS="$OUT_DIR/kernel-artifacts"
-TMP_DIR="$OUT_DIR/.tmp"
 STAGE_DIR="$OUT_DIR/.initramfs-root"
 BUSYBOX_CACHE="$OUT_DIR/busybox"
 INITRAMFS_IMG="$OUT_DIR/initramfs.img"
 UBOOT_OUT="$OUT_DIR/u-boot"
 UBOOT_IMG="$OUT_DIR/u-boot.img"
-LINUX_BOOT_IMG="$OUT_DIR/linux-boot.img"
+DISK_IMG="$OUT_DIR/debian-garnet.img"
+BOOT_PART_SIZE=${boot_part_size:-256M}
+SECTOR_SIZE=512
+BOOT_START=2048
+AUTO_BUILD_SIZE=16G
+LOOP_DEV=
+BOOT_PART_DEV=
+ROOTFS_PART_DEV=
+NEW_DISK=0
+KEEP_ROOTFS=0
 
 if [[ "$mesa_src" = /* ]]; then
     MESA_SRC_ABS=$mesa_src
@@ -198,11 +207,135 @@ as_root() {
 }
 
 # ---------------------------------------------------------------------------
-# Rootfs mount lifecycle
+# GPT disk image and mount lifecycle
 # ---------------------------------------------------------------------------
 ROOTFS_MOUNTED=0
+BOOT_MOUNTED=0
 QEMU_COPIED=0
 EXTRA_MOUNTS=()
+
+parse_size_bytes() {
+    local s=${1^^} num
+    if [[ $s =~ ^([0-9]+)([KMGT]?)$ ]]; then
+        num=${BASH_REMATCH[1]}
+        case "${BASH_REMATCH[2]}" in
+            K) num=$((num * 1024)) ;;
+            M) num=$((num * 1024 * 1024)) ;;
+            G) num=$((num * 1024 * 1024 * 1024)) ;;
+            T) num=$((num * 1024 * 1024 * 1024 * 1024)) ;;
+        esac
+        echo "$num"
+    else
+        die "invalid size: $1"
+    fi
+}
+
+BOOT_PART_BYTES=$(parse_size_bytes "$BOOT_PART_SIZE")
+BOOT_SECTORS=$(((BOOT_PART_BYTES + SECTOR_SIZE - 1) / SECTOR_SIZE))
+ROOT_START=$((BOOT_START + BOOT_SECTORS))
+
+# Write a fresh GPT table on the backing file with the given rootfs partition
+# size. Partition data is not touched.
+write_gpt_table() {
+    local root_bytes=$1 root_sectors total_sectors
+    root_sectors=$(((root_bytes + SECTOR_SIZE - 1) / SECTOR_SIZE))
+    total_sectors=$((ROOT_START + root_sectors + 2048))
+    need_cmd sfdisk
+    truncate -s $((total_sectors * SECTOR_SIZE)) "$DISK_IMG"
+    sfdisk --quiet "$DISK_IMG" <<EOF
+label: gpt
+start=$BOOT_START, size=$BOOT_SECTORS, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="boot"
+start=$ROOT_START, size=$root_sectors, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="rootfs"
+EOF
+}
+
+root_partition_bytes() {
+    local disk_bytes total_sectors root_sectors
+    disk_bytes=$(stat -c %s "$DISK_IMG")
+    total_sectors=$((disk_bytes / SECTOR_SIZE))
+    root_sectors=$((total_sectors - ROOT_START - 2048))
+    ((root_sectors > 0)) || die "invalid GPT image: $DISK_IMG"
+    echo $((root_sectors * SECTOR_SIZE))
+}
+
+ensure_gpt_image() {
+    [[ -f "$DISK_IMG" ]] && return 0
+    local root_bytes desired_bytes legacy=""
+    if rootfs_size_is_auto; then
+        desired_bytes=$(parse_size_bytes "$AUTO_BUILD_SIZE")
+    else
+        desired_bytes=$(parse_size_bytes "$rootfs_size")
+    fi
+    root_bytes=$desired_bytes
+    if [[ -f "$OUT_DIR/rootfs.img" ]]; then
+        legacy="$OUT_DIR/rootfs.img"
+        local legacy_bytes
+        legacy_bytes=$(stat -c %s "$legacy")
+        root_bytes=$(((legacy_bytes + 1024 * 1024 - 1) / (1024 * 1024) * (1024 * 1024)))
+        ((root_bytes < desired_bytes)) && root_bytes=$desired_bytes
+    fi
+    info "Creating GPT disk image $DISK_IMG (boot ${BOOT_PART_SIZE} + rootfs)"
+    mkdir -p "$OUT_DIR"
+    write_gpt_table "$root_bytes"
+    NEW_DISK=1
+    if [[ -n "$legacy" ]]; then
+        info "Migrating legacy rootfs.img into the GPT rootfs partition"
+        dd if="$legacy" of="$DISK_IMG" bs=1M \
+            seek=$((ROOT_START * SECTOR_SIZE / (1024 * 1024))) \
+            conv=notrunc status=none
+        KEEP_ROOTFS=1
+        rm -f "$legacy"
+    fi
+}
+
+detach_disk() {
+    [[ -n "$LOOP_DEV" ]] || return 0
+    as_root losetup -d "$LOOP_DEV" 2>/dev/null || true
+    LOOP_DEV=
+    BOOT_PART_DEV=
+    ROOTFS_PART_DEV=
+}
+
+attach_disk() {
+    ensure_gpt_image
+    [[ -n "$LOOP_DEV" ]] && return 0
+    need_cmd losetup
+    LOOP_DEV=$(as_root losetup --find --show --partscan "$DISK_IMG") ||
+        die "losetup failed for $DISK_IMG"
+    [[ -n "$LOOP_DEV" ]] || die "losetup failed for $DISK_IMG"
+    BOOT_PART_DEV="${LOOP_DEV}p1"
+    ROOTFS_PART_DEV="${LOOP_DEV}p2"
+
+    local i
+    for i in {1..50}; do
+        [[ -b "$BOOT_PART_DEV" && -b "$ROOTFS_PART_DEV" ]] && break
+        sleep 0.2
+    done
+    [[ -b "$BOOT_PART_DEV" && -b "$ROOTFS_PART_DEV" ]] ||
+        die "loop partitions did not appear for $LOOP_DEV"
+
+    if [[ "$NEW_DISK" == 1 ]]; then
+        mkdir -p "$OUT_DIR" "$TMP_DIR"
+        info "Formatting GPT partitions (boot FAT32, rootfs ext4 label $rootfs_label)"
+        need_cmd mkfs.vfat
+        need_cmd mkfs.ext4
+        as_root mkfs.vfat -F 32 -n boot "$BOOT_PART_DEV" >/dev/null
+        if [[ "$KEEP_ROOTFS" != 1 ]]; then
+            as_root mkfs.ext4 -q -F -L "$rootfs_label" "$ROOTFS_PART_DEV"
+        fi
+        NEW_DISK=0
+        KEEP_ROOTFS=0
+    fi
+    as_root e2label "$ROOTFS_PART_DEV" "$rootfs_label" >/dev/null 2>&1 || true
+}
+
+cleanup_boot_mount() {
+    if ((BOOT_MOUNTED)); then
+        as_root sync 2>/dev/null
+        as_root umount "$BOOT_MNT" 2>/dev/null
+        BOOT_MOUNTED=0
+    fi
+}
 
 cleanup_rootfs_mounts() {
     set +e
@@ -225,17 +358,34 @@ cleanup_rootfs_mounts() {
         rm -rf "$TMP_DIR" 2>/dev/null
     fi
 }
-trap cleanup_rootfs_mounts EXIT
+
+cleanup_all() {
+    cleanup_boot_mount
+    cleanup_rootfs_mounts
+    detach_disk
+}
+trap cleanup_all EXIT
 
 mount_rootfs() {
-    [[ -f "$ROOTFS_IMG" ]] || die "rootfs image not found: $ROOTFS_IMG"
+    attach_disk
     mkdir -p "$ROOTFS_MNT"
     if mountpoint -q "$ROOTFS_MNT"; then
         die "$ROOTFS_MNT is already mounted"
     fi
-    info "Mounting $ROOTFS_IMG on $ROOTFS_MNT"
-    as_root mount -o loop,rw "$ROOTFS_IMG" "$ROOTFS_MNT"
+    info "Mounting $ROOTFS_PART_DEV on $ROOTFS_MNT"
+    as_root mount -o rw "$ROOTFS_PART_DEV" "$ROOTFS_MNT"
     ROOTFS_MOUNTED=1
+}
+
+mount_boot_partition() {
+    attach_disk
+    mkdir -p "$BOOT_MNT"
+    if mountpoint -q "$BOOT_MNT"; then
+        die "$BOOT_MNT is already mounted"
+    fi
+    info "Mounting $BOOT_PART_DEV on $BOOT_MNT"
+    as_root mount -t vfat -o rw "$BOOT_PART_DEV" "$BOOT_MNT"
+    BOOT_MOUNTED=1
 }
 
 setup_chroot_mounts() {
@@ -375,37 +525,32 @@ rootfs_size_is_auto() {
 }
 
 ensure_rootfs_free_space() {
-    local need_kb=$1 avail src tries=0
-    rootfs_size_is_auto || return 0
-    while :; do
-        avail=$(df -Pk "$ROOTFS_MNT" | awk 'NR == 2 { print $4 }')
-        (( avail >= need_kb )) && break
-        (( ++tries <= 32 )) || die "could not grow rootfs image enough"
-        info "Rootfs free space low (${avail} KiB), growing image by 4 GiB"
-        as_root truncate -s "+$((4 * 1024 * 1024 * 1024))" "$ROOTFS_IMG"
-        src=$(findmnt -n -o SOURCE --target "$ROOTFS_MNT")
-        [[ -b "$src" ]] || die "cannot determine loop device for $ROOTFS_MNT"
-        # The loop device keeps its old size after truncating the backing file.
-        as_root losetup -c "$src"
-        as_root resize2fs "$src" >/dev/null
-    done
+    local need_kb=$1 avail
+    avail=$(df -Pk "$ROOTFS_MNT" | awk 'NR == 2 { print $4 }')
+    (( avail >= need_kb )) ||
+        die "rootfs partition is low on free space (${avail} KiB free, need ${need_kb} KiB)"
 }
 
-shrink_rootfs_image() {
+shrink_rootfs_partition() {
     rootfs_size_is_auto || return 0
-    info "Shrinking rootfs image to its contents"
-    as_root e2fsck -fy "$ROOTFS_IMG" >/dev/null 2>&1 || true
-    as_root resize2fs -M "$ROOTFS_IMG" >/dev/null
+    info "Shrinking rootfs filesystem to its contents"
+    as_root e2fsck -fy "$ROOTFS_PART_DEV" >/dev/null 2>&1 || true
+    as_root resize2fs -M "$ROOTFS_PART_DEV" >/dev/null
 
     local block_count block_size new_bytes
-    block_count=$(as_root dumpe2fs -h "$ROOTFS_IMG" 2>/dev/null |
+    block_count=$(as_root dumpe2fs -h "$ROOTFS_PART_DEV" 2>/dev/null |
         awk -F: '/^Block count:/ { gsub(/ /, "", $2); print $2 }')
-    block_size=$(as_root dumpe2fs -h "$ROOTFS_IMG" 2>/dev/null |
+    block_size=$(as_root dumpe2fs -h "$ROOTFS_PART_DEV" 2>/dev/null |
         awk -F: '/^Block size:/ { gsub(/ /, "", $2); print $2 }')
-    [[ -n "$block_count" && -n "$block_size" ]] || die "could not read rootfs ext4 geometry"
-    new_bytes=$(( (block_count + (512 * 1024 * 1024 + block_size - 1) / block_size) * block_size ))
-    as_root truncate -s "$new_bytes" "$ROOTFS_IMG"
-    as_root resize2fs "$ROOTFS_IMG" >/dev/null
+    [[ -n "$block_count" && -n "$block_size" ]] ||
+        die "could not read rootfs ext4 geometry"
+    new_bytes=$((block_count * block_size + 512 * 1024 * 1024))
+    new_bytes=$(((new_bytes + 1024 * 1024 - 1) / (1024 * 1024) * (1024 * 1024)))
+
+    detach_disk
+    write_gpt_table "$new_bytes"
+    attach_disk
+    as_root resize2fs "$ROOTFS_PART_DEV" >/dev/null
 }
 
 ensure_packages() {
@@ -707,6 +852,9 @@ build_and_install_mesa() {
 check_chroot_ready() {
     need_cmd debootstrap
     need_cmd mkfs.ext4
+    need_cmd mkfs.vfat
+    need_cmd sfdisk
+    need_cmd losetup
     need_cmd e2fsck
     need_cmd tar
     [[ -x /usr/bin/qemu-aarch64-static ]] ||
@@ -733,18 +881,33 @@ build_rootfs() {
     [[ -d "$MESA_SRC_ABS" ]] || die "Mesa source not found: $MESA_SRC_ABS"
     mkdir -p "$OUT_DIR" "$TMP_DIR"
 
-    if ((FROM_SCRATCH)) && [[ -e "$ROOTFS_IMG" ]]; then
-        info "Removing existing rootfs image (--from-scratch)"
-        as_root rm -f "$ROOTFS_IMG"
+    ensure_gpt_image
+    if rootfs_size_is_auto; then
+        local desired_bytes current_bytes
+        desired_bytes=$(parse_size_bytes "$AUTO_BUILD_SIZE")
+        current_bytes=$(root_partition_bytes)
+        if ((current_bytes < desired_bytes)); then
+            detach_disk
+            write_gpt_table "$desired_bytes"
+        fi
     fi
 
-    if [[ ! -f "$ROOTFS_IMG" ]]; then
-        local create_size=$rootfs_size
-        rootfs_size_is_auto && create_size=8G
-        info "Creating new rootfs image $ROOTFS_IMG ($create_size, auto-grown as needed)"
-        truncate -s "$create_size" "$ROOTFS_IMG"
-        as_root mkfs.ext4 -q -F -L "$rootfs_label" "$ROOTFS_IMG"
-        mount_rootfs
+    if ((FROM_SCRATCH)); then
+        attach_disk
+        info "Formatting rootfs partition (--from-scratch)"
+        as_root mkfs.ext4 -q -F -L "$rootfs_label" "$ROOTFS_PART_DEV"
+    fi
+
+    attach_disk
+    mount_rootfs
+
+    local fresh=0
+    if ((FROM_SCRATCH)) || [[ ! -e "$ROOTFS_MNT/etc/debian_version" ]]; then
+        fresh=1
+    fi
+    as_root resize2fs "$ROOTFS_PART_DEV" >/dev/null 2>&1 || true
+
+    if ((fresh)); then
         info "Bootstrapping $rootfs_release/arm64 with debootstrap"
         as_root debootstrap --foreign --arch=arm64 "$rootfs_release" \
             "$ROOTFS_MNT" "$rootfs_mirror"
@@ -752,9 +915,8 @@ build_rootfs() {
         info "Running debootstrap second stage"
         in_chroot /debootstrap/debootstrap --second-stage
     else
-        info "Using existing rootfs image: $ROOTFS_IMG"
+        info "Using existing rootfs partition in $DISK_IMG"
         info "Run with --from-scratch to recreate it with debootstrap"
-        mount_rootfs
         setup_chroot_mounts
     fi
 
@@ -779,24 +941,24 @@ build_rootfs() {
     info "Syncing and unmounting rootfs"
     as_root sync
     cleanup_rootfs_mounts
-    shrink_rootfs_image
+    shrink_rootfs_partition
 
     info "Checking rootfs filesystem"
-    as_root e2fsck -f -n "$ROOTFS_IMG"
-    info "Rootfs ready: $ROOTFS_IMG"
+    as_root e2fsck -f -n "$ROOTFS_PART_DEV"
+    info "Rootfs ready in $DISK_IMG"
 }
 
 build_mesa_only() {
     check_chroot_ready
     [[ -d "$MESA_SRC_ABS" ]] || die "Mesa source not found: $MESA_SRC_ABS"
-    [[ -f "$ROOTFS_IMG" ]] || die "rootfs image not found: $ROOTFS_IMG (run ./build.sh rootfs first)"
+    [[ -f "$DISK_IMG" ]] || die "disk image not found: $DISK_IMG (run ./build.sh rootfs first)"
     mkdir -p "$OUT_DIR" "$TMP_DIR"
     mount_rootfs
     setup_chroot_mounts
     build_and_install_mesa
     as_root sync
     cleanup_rootfs_mounts
-    as_root e2fsck -f -n "$ROOTFS_IMG"
+    as_root e2fsck -f -n "$ROOTFS_PART_DEV"
 }
 
 # ---------------------------------------------------------------------------
@@ -897,58 +1059,28 @@ build_uboot() {
 }
 
 # ---------------------------------------------------------------------------
-# Bootable FAT32 image (linux-boot.img)
+# Boot partition in the GPT image (FAT32, boot_part_size, GPT name/label boot)
 # ---------------------------------------------------------------------------
-build_linux_boot_image() {
-    need_cmd mkfs.vfat
+build_boot_partition() {
     [[ -f "$KERNEL_ARTIFACTS/Image" ]] ||
         die "kernel Image not found: $KERNEL_ARTIFACTS/Image (run ./build.sh kernel first)"
     [[ -f "$KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb" ]] ||
         die "kernel dtb not found: $KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb (run ./build.sh kernel first)"
     [[ -f "$INITRAMFS_IMG" ]] || build_initramfs
 
-    local stage="$TMP_DIR/linux-boot"
-    rm -rf "$stage"
-    mkdir -p "$stage/extlinux"
-    cp -f "$KERNEL_ARTIFACTS/Image" "$stage/vmlinuz"
-    cp -f "$KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb" "$stage/"
-    cp -f "$INITRAMFS_IMG" "$stage/"
-    cp -f "$PROJECT_DIR/files/extlinux.conf" "$stage/extlinux/extlinux.conf"
-
-    local total_bytes=0 f
-    for f in "$stage/vmlinuz" "$stage/sm7435-xiaomi-garnet.dtb" \
-        "$stage/initramfs.img" "$stage/extlinux/extlinux.conf"; do
-        total_bytes=$((total_bytes + $(stat -c %s "$f")))
-    done
-    # FAT32 has a ~33 MiB minimum; add 16 MiB for FAT tables, directories and
-    # alignment, and round up to whole MiB.
-    local size_mb=$(((total_bytes + 16 * 1024 * 1024 + 1024 * 1024 - 1) / (1024 * 1024)))
-    ((size_mb < 64)) && size_mb=64
-
-    info "Creating ${size_mb}M FAT32 image $LINUX_BOOT_IMG"
-    rm -f "$LINUX_BOOT_IMG"
-    truncate -s "${size_mb}M" "$LINUX_BOOT_IMG"
-    mkfs.vfat -F 32 -n GARNET "$LINUX_BOOT_IMG" >/dev/null
-
-    if command -v mcopy >/dev/null 2>&1 && command -v mmd >/dev/null 2>&1; then
-        mmd -i "$LINUX_BOOT_IMG" ::/extlinux
-        mcopy -i "$LINUX_BOOT_IMG" "$stage/vmlinuz" "$stage/sm7435-xiaomi-garnet.dtb" \
-            "$stage/initramfs.img" ::/
-        mcopy -i "$LINUX_BOOT_IMG" "$stage/extlinux/extlinux.conf" ::/extlinux/
-    else
-        local mnt="$TMP_DIR/linux-boot-mnt"
-        mkdir -p "$mnt"
-        as_root mount -o loop -t vfat "$LINUX_BOOT_IMG" "$mnt"
-        EXTRA_MOUNTS+=("$mnt")
-        as_root mkdir -p "$mnt/extlinux"
-        as_root cp -f "$stage/vmlinuz" "$stage/sm7435-xiaomi-garnet.dtb" \
-            "$stage/initramfs.img" "$mnt/"
-        as_root cp -f "$stage/extlinux/extlinux.conf" "$mnt/extlinux/"
-        as_root sync
-        as_root umount "$mnt"
-        unset 'EXTRA_MOUNTS[-1]'
-    fi
-    info "Bootable image ready: $LINUX_BOOT_IMG"
+    attach_disk
+    mount_boot_partition
+    info "Populating boot partition in $BOOT_MNT"
+    as_root rm -rf "$BOOT_MNT/extlinux" "$BOOT_MNT/vmlinuz" \
+        "$BOOT_MNT/sm7435-xiaomi-garnet.dtb" "$BOOT_MNT/initramfs.img"
+    as_root mkdir -p "$BOOT_MNT/extlinux"
+    as_root cp -f "$KERNEL_ARTIFACTS/Image" "$BOOT_MNT/vmlinuz"
+    as_root cp -f "$KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb" "$BOOT_MNT/"
+    as_root cp -f "$INITRAMFS_IMG" "$BOOT_MNT/"
+    as_root cp -f "$PROJECT_DIR/files/extlinux.conf" "$BOOT_MNT/extlinux/"
+    as_root sync
+    cleanup_boot_mount
+    info "Boot partition ready in $DISK_IMG"
 }
 
 # ---------------------------------------------------------------------------
@@ -992,25 +1124,25 @@ build_kernel() {
     fi
     info "Kernel artifacts in $KERNEL_ARTIFACTS"
 
-    if [[ -f "$ROOTFS_IMG" ]]; then
-        info "Installing kernel modules into existing rootfs image"
+    if [[ -f "$DISK_IMG" ]]; then
+        info "Installing kernel modules into existing rootfs partition"
         mkdir -p "$OUT_DIR" "$TMP_DIR"
         mount_rootfs
         setup_chroot_mounts
         install_kernel_modules
         as_root sync
         cleanup_rootfs_mounts
-        as_root e2fsck -f -n "$ROOTFS_IMG"
+        as_root e2fsck -f -n "$ROOTFS_PART_DEV"
     fi
 }
 
 case "$COMMAND" in
     all)
         build_kernel
-        build_rootfs
         build_initramfs
         build_uboot
-        build_linux_boot_image
+        build_rootfs
+        build_boot_partition
         ;;
     rootfs)
         build_rootfs
@@ -1028,6 +1160,6 @@ case "$COMMAND" in
         build_uboot
         ;;
     bootimg)
-        build_linux_boot_image
+        build_boot_partition
         ;;
 esac

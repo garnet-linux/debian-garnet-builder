@@ -30,11 +30,14 @@ busybox_link=https://github.com/shutingrz/busybox-static-binaries-fat/raw/refs/h
 initramfs_overlay=initramfs-overlay
 
 # Rootfs image settings.
-# auto = grow while building, shrink to contents + 512M afterwards, and expand
-# to the full USB/UFS size on first boot when flashed. A size like 12G forces
-# a fixed initial image size (first-boot expansion still runs).
+# Boot partition size in the GPT image (kernel/DTB/initramfs/extlinux FAT32).
+boot_part_size=256M
+# auto = use a 16G rootfs partition while building, shrink partition+filesystem
+# to contents + 512M afterwards, and expand to the full USB/UFS size on first
+# boot. A size like 12G forces a fixed initial/build size (no auto shrink;
+# first-boot expansion still runs).
 rootfs_size=auto
-rootfs_label=garnet-rootfs
+rootfs_label=rootfs
 rootfs_release=trixie
 rootfs_mirror=http://deb.debian.org/debian
 rootfs_user=user
