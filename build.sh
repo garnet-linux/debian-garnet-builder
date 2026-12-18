@@ -446,7 +446,7 @@ write_rootfs_file() {
 BASE_PKGS=(
     systemd-sysv dbus sudo locales console-setup openssh-server
     network-manager tqftpserv qrtr-tools rmtfs protection-domain-mapper
-    kmod e2fsprogs cloud-guest-utils
+    kmod e2fsprogs cloud-guest-utils systemd-timesyncd
 )
 
 DESKTOP_APT_OPTS=()
@@ -478,14 +478,23 @@ case "$DESKTOP" in
     plasma-mobile)
         DESKTOP_LABEL="Plasma Mobile"
         DISPLAY_MANAGER=greetd.service
-        # Avoid desktop-only Recommends (plasma-desktop via kwin-common, which
-        # pulls systemsettings, plasma-welcome, kwalletmanager, Discover, ...).
-        DESKTOP_APT_OPTS=(--no-install-recommends)
         DESKTOP_PKGS=(
             plasma-mobile plasma-nm plasma-pa plasma-workspace greetd
-            kwin-wayland qmlkonsole xwayland plasma-mobile-tweaks
-            plasma-workspace-wallpapers bluedevil hfd-service iio-sensor-proxy
-            kscreen kio-extras
+            kwin-wayland qmlkonsole xwayland
+        )
+        # Desktop-only packages that must never be pulled in by Recommends
+        # (kwin-common recommends plasma-desktop, which drags in the PC stack).
+        PLASMA_MOBILE_PC_PKGS=(
+            plasma-desktop plasma-desktop-data plasma-desktop-doc plasma-welcome
+            plasma-workspace-doc systemsettings kinfocenter khelpcenter
+            kwalletmanager libpam-kwallet5 kde-config-sddm kde-config-gtk-style
+            kde-config-updates plasma5-integration plasma-browser-integration
+            plasma-discover plasma-discover-common plasma-discover-backend-fwupd
+            plasma-disks plasma-firewall plasma-systemmonitor plasma-thunderbolt
+            plasma-vault kde-spectacle kdeconnect kwrited kmenuedit ksshaskpass
+            kgamma kdegraphics-thumbnailers kdenetwork-filesharing ffmpegthumbs
+            xdg-desktop-portal-gtk breeze-gtk-theme
+            dolphin dolphin-data dolphin-doc dolphin-plugins
         )
         ;;
 esac
@@ -519,6 +528,20 @@ deb-src http://deb.debian.org/debian-security trixie-security main contrib non-f
     if [[ ! -e "$ROOTFS_MNT/etc/fstab" ]]; then
         write_rootfs_file /etc/fstab 0644 "# UNCONFIGURED FSTAB FOR BASE SYSTEM
 "
+    fi
+    local apt_pin=/etc/apt/preferences.d/plasma-mobile-no-desktop
+    if [[ "$DESKTOP" == plasma-mobile ]]; then
+        local pin_content="" p
+        for p in "${PLASMA_MOBILE_PC_PKGS[@]}"; do
+            pin_content+="Package: $p
+Pin: release *
+Pin-Priority: -1
+
+"
+        done
+        write_rootfs_file "$apt_pin" 0644 "$pin_content"
+    else
+        as_root rm -f "$ROOTFS_MNT$apt_pin"
     fi
 }
 
@@ -589,20 +612,8 @@ ensure_packages() {
 
 cleanup_plasma_mobile_packages() {
     local p
-    local -a pc_pkgs=(
-        plasma-desktop plasma-desktop-data plasma-desktop-doc plasma-welcome
-        plasma-workspace-doc systemsettings kinfocenter khelpcenter
-        kwalletmanager libpam-kwallet5 kde-config-sddm kde-config-gtk-style
-        kde-config-updates plasma5-integration plasma-browser-integration
-        plasma-discover plasma-discover-common plasma-discover-backend-fwupd
-        plasma-disks plasma-firewall plasma-systemmonitor plasma-thunderbolt
-        plasma-vault kde-spectacle kdeconnect kwrited kmenuedit ksshaskpass
-        kgamma kdegraphics-thumbnailers kdenetwork-filesharing ffmpegthumbs
-        xdg-desktop-portal-gtk breeze-gtk-theme
-        dolphin dolphin-data dolphin-doc dolphin-plugins
-    )
     local -a installed=()
-    for p in "${pc_pkgs[@]}"; do
+    for p in "${PLASMA_MOBILE_PC_PKGS[@]}"; do
         package_installed "$p" && installed+=("$p")
     done
     ((${#installed[@]})) || return 0
