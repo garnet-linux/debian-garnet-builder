@@ -8,6 +8,8 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export LD_LIBRARY_PATH=/usr/lib:/lib
 
 ROOT=
+GPT_PART=
+GPT_LOOP_READY=0
 FSTYPE=
 FLAGS=
 INIT=/sbin/init
@@ -39,7 +41,8 @@ cd /
 
 for x in $(cat /proc/cmdline); do
     case "$x" in
-        root=*)         ROOT=${x#root=} ;;
+        root=*|ROOT=*)  ROOT=${x#*=} ;;
+        gpt_part=*|GPT_PART=*) GPT_PART=${x#*=} ;;
         rootfstype=*)   FSTYPE=${x#rootfstype=} ;;
         rootflags=*)    FLAGS=${x#rootflags=} ;;
         init=*)         INIT=${x#init=} ;;
@@ -401,12 +404,50 @@ resolve_root_device() {
             echo "$dev"
             ;;
         *)
+            if [ -n "$GPT_PART" ]; then
+                case "$ROOT" in
+                    /dev/loop*p[0-9]*)
+                        suffix=${ROOT##*p}
+                        for d in /dev/loop*p$suffix; do
+                            [ -b "$d" ] && { echo "$d"; return 0; }
+                        done
+                        ;;
+                esac
+            fi
             echo "$ROOT"
             ;;
     esac
 }
 
+setup_gpt_part() {
+    [ -n "$GPT_PART" ] || return 0
+    [ "$GPT_LOOP_READY" = 1 ] && return 0
+
+    echo "initrd: waiting for GPT container $GPT_PART"
+    i=0
+    while [ ! -b "$GPT_PART" ] && [ "$i" -lt 30 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+
+    if [ ! -b "$GPT_PART" ]; then
+        echo "initrd: GPT container not found: $GPT_PART"
+        return 1
+    fi
+
+    echo "initrd: attaching GPT partitions from $GPT_PART"
+    if ! losetup -f -P "$GPT_PART"; then
+        echo "initrd: losetup failed for $GPT_PART"
+        return 1
+    fi
+
+    GPT_LOOP_READY=1
+    return 0
+}
+
 continue_root() {
+    setup_gpt_part || true
+
     [ -n "$ROOT" ] || fail "no root= specified"
 
     echo "initrd: waiting for root device $ROOT"
