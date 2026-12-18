@@ -480,7 +480,7 @@ case "$DESKTOP" in
         DISPLAY_MANAGER=greetd.service
         DESKTOP_PKGS=(
             plasma-mobile plasma-nm plasma-pa plasma-workspace greetd
-            kwin-wayland qmlkonsole xwayland
+            kwin-wayland qmlkonsole xwayland dolphin angelfish plasma-discover
         )
         # Desktop-only packages that must never be pulled in by Recommends
         # (kwin-common recommends plasma-desktop, which drags in the PC stack).
@@ -489,12 +489,9 @@ case "$DESKTOP" in
             plasma-workspace-doc systemsettings kinfocenter khelpcenter
             kwalletmanager libpam-kwallet5 kde-config-sddm kde-config-gtk-style
             kde-config-updates plasma5-integration plasma-browser-integration
-            plasma-discover plasma-discover-common plasma-discover-backend-fwupd
             plasma-disks plasma-firewall plasma-systemmonitor plasma-thunderbolt
             plasma-vault kde-spectacle kdeconnect kwrited kmenuedit ksshaskpass
-            kgamma kdegraphics-thumbnailers kdenetwork-filesharing ffmpegthumbs
-            xdg-desktop-portal-gtk breeze-gtk-theme
-            dolphin dolphin-data dolphin-doc dolphin-plugins
+            kgamma xdg-desktop-portal-gtk breeze-gtk-theme
         )
         ;;
 esac
