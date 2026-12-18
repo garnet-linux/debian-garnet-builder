@@ -352,15 +352,60 @@ fail() {
 # Root mounting and switch_root
 # --------------------------------------------------
 
+find_partition_with_label() {
+    local want=$1 p dev out
+    for p in /sys/class/block/*; do
+        [ -f "$p/partition" ] || continue
+        dev="/dev/${p##*/}"
+        [ -b "$dev" ] || continue
+        out=$(blkid "$dev" 2>/dev/null)
+        case "$out" in
+            *LABEL=\"$want\"*)
+                echo "$dev"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+find_partition_with_partlabel() {
+    local want=$1 p dev out
+    for p in /sys/class/block/*; do
+        [ -f "$p/partition" ] || continue
+        dev="/dev/${p##*/}"
+        [ -b "$dev" ] || continue
+        out=$(blkid -s PARTLABEL -o value "$dev" 2>/dev/null)
+        [ "$out" = "$want" ] || continue
+        echo "$dev"
+        return 0
+    done
+    return 1
+}
+
 resolve_root_device() {
+    local dev name
     case "$ROOT" in
-        PARTLABEL=rootfs)
-            local dev
+        PARTLABEL=*)
+            name=${ROOT#PARTLABEL=}
             dev=$(findfs "$ROOT" 2>/dev/null)
-            [ -n "$dev" ] || dev=$(findfs LABEL=rootfs 2>/dev/null)
+            [ -n "$dev" ] || dev=$(find_partition_with_partlabel "$name" 2>/dev/null)
+            if [ -z "$dev" ] && [ "$name" = rootfs ]; then
+                dev=$(findfs LABEL=rootfs 2>/dev/null)
+                [ -n "$dev" ] || dev=$(find_partition_with_label rootfs 2>/dev/null)
+            fi
             echo "$dev"
             ;;
-        UUID=*|LABEL=*|PARTUUID=*|PARTLABEL=*)
+        PARTUUID=*)
+            findfs "$ROOT" 2>/dev/null
+            ;;
+        LABEL=*)
+            name=${ROOT#LABEL=}
+            dev=$(findfs "$ROOT" 2>/dev/null)
+            [ -n "$dev" ] || dev=$(find_partition_with_label "$name" 2>/dev/null)
+            echo "$dev"
+            ;;
+        UUID=*)
             findfs "$ROOT" 2>/dev/null
             ;;
         *)
