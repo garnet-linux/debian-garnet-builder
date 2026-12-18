@@ -719,6 +719,15 @@ install_grow_rootfs() {
 }
 
 install_services() {
+    # Remove the old WPSS service/script from existing images.
+    if [[ -e "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service" ]]; then
+        in_chroot systemctl disable garnet-wpss.service >/dev/null 2>&1 || true
+    fi
+    as_root rm -f \
+        "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service" \
+        "$ROOTFS_MNT/etc/systemd/system/multi-user.target.wants/garnet-wpss.service" \
+        "$ROOTFS_MNT/usr/bin/garnet-wpss-start"
+
     local dm
     for dm in sddm.service gdm3.service greetd.service; do
         [[ "$dm" == "$DISPLAY_MANAGER" ]] && continue
