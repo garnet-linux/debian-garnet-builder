@@ -13,7 +13,7 @@ The Debian image includes:
 - Freedreno Gallium + Turnip Vulkan for the `msm` DRM/KMS driver, with
   softpipe only as an explicit software fallback
 - Garnet firmware extracted into `/lib/firmware`
-- QRTR/WPSS helper services (tqftpserv, pd-mapper, qrtr-ns, rmtfs)
+- WPSS startup script and `garnet-wpss.service` (plus QRTR/WPSS helper services)
 - NetworkManager, OpenSSH, and desktop network/audio integration
 - Rootfs overlay support (`overlay=`) applied on top of everything
 - Additional package list support (`additional_pkgs=`)
@@ -39,6 +39,8 @@ rootfs-debian/
 ├── overlay/                  # optional rootfs overlay copied on top of everything
 ├── files/
 │   ├── extlinux.conf         # extlinux config for the boot partition
+│   ├── garnet-wpss-start     # WPSS remoteproc startup script
+│   ├── garnet-wpss.service   # systemd unit for WPSS
 │   ├── greetd-plasma-mobile.toml # greetd autologin config for Plasma Mobile
 │   ├── grow-rootfs           # first-boot rootfs growth script
 │   ├── grow-rootfs.service   # systemd unit for grow-rootfs
@@ -127,7 +129,7 @@ The configuration parameters are:
 # Build everything: kernel, rootfs, initramfs, u-boot, and boot images
 ./build.sh
 
-# Rootfs only: packages, firmware, services, overlay, Mesa compile + install
+# Rootfs only: packages, firmware, WPSS, overlay, Mesa compile + install
 ./build.sh rootfs
 
 # Rebuild Mesa and install it into the existing rootfs image
@@ -159,7 +161,7 @@ The configuration parameters are:
 `./build.sh` does **not** start from zero when `build/debian-garnet.img`
 already exists: it attaches the GPT image with `losetup --partscan`, mounts the
 rootfs partition on `build/rootfs_mnt`, skips already installed package
-groups, extracts firmware, installs services, compiles Mesa if
+groups, extracts firmware, installs the WPSS files/service, compiles Mesa if
 needed, installs Mesa into the rootfs, applies the overlay, runs `ldconfig`,
 then unmounts, checks the filesystem, and returns the auto-sized image to its
 compact size. If the image does not exist (or `--from-scratch` is given), it
@@ -188,10 +190,10 @@ creates/formats the GPT partitions and bootstraps Debian trixie arm64 with
      wrapper waits for the logind/systemd user session, sets the systemd user
      bus address, and starts `startplasmamobile`; it also writes
      `/home/<rootfs_user>/.config/kscreenlockerrc` with `LockOnStart=true`.
-8. Installs `files/grow-rootfs` + `files/grow-rootfs.service` (first-boot
-   expansion to full device size), and enables the required systemd services
-   including the display manager for the selected desktop (`sddm`, `gdm3`, or
-   `greetd`).
+8. Installs `files/garnet-wpss-start`, `files/garnet-wpss.service`, and
+   `files/grow-rootfs` + `files/grow-rootfs.service` (first-boot expansion to
+   full device size), and enables the required systemd services including the
+   display manager for the selected desktop (`sddm`, `gdm3`, or `greetd`).
 9. Installs the built kernel modules from `build/kernel` into
    `/lib/modules/<kernelrelease>` (`modules_install`) and runs `depmod`.
 10. Generates cross wrappers under `build/cross-tools/` pointing at

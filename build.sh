@@ -720,15 +720,12 @@ install_grow_rootfs() {
         "$ROOTFS_MNT/etc/systemd/system/grow-rootfs.service"
 }
 
-install_services() {
-    # Remove the old WPSS service/script from existing images.
-    if [[ -e "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service" ]]; then
-        in_chroot systemctl disable garnet-wpss.service >/dev/null 2>&1 || true
-    fi
-    as_root rm -f \
-        "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service" \
-        "$ROOTFS_MNT/etc/systemd/system/multi-user.target.wants/garnet-wpss.service" \
+install_wpss() {
+    info "Installing WPSS startup script and service"
+    as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wpss-start" \
         "$ROOTFS_MNT/usr/bin/garnet-wpss-start"
+    as_root install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
+        "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service"
 
     local dm
     for dm in sddm.service gdm3.service greetd.service; do
@@ -738,7 +735,7 @@ install_services() {
         fi
     done
     in_chroot systemctl enable \
-        tqftpserv.service pd-mapper.service qrtr-ns.service \
+        garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service \
         rmtfs.service NetworkManager.service ssh.service grow-rootfs.service \
         "$DISPLAY_MANAGER"
     in_chroot systemctl set-default graphical.target
@@ -978,7 +975,7 @@ build_rootfs() {
     install_firmware
     install_desktop_files
     install_grow_rootfs
-    install_services
+    install_wpss
     install_kernel_modules
     build_and_install_mesa
     install_overlay
