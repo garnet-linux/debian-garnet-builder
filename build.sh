@@ -720,7 +720,7 @@ install_grow_rootfs() {
         "$ROOTFS_MNT/etc/systemd/system/grow-rootfs.service"
 }
 
-install_wpss() {
+install_services() {
     info "Installing WPSS startup script and service"
     as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wpss-start" \
         "$ROOTFS_MNT/usr/bin/garnet-wpss-start"
@@ -975,7 +975,7 @@ build_rootfs() {
     install_firmware
     install_desktop_files
     install_grow_rootfs
-    install_wpss
+    install_services
     install_kernel_modules
     build_and_install_mesa
     install_overlay
