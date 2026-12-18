@@ -820,10 +820,14 @@ build_and_install_mesa() {
         -Dgallium-rusticl=false
     )
 
-    if [[ ! -f "$MESA_BUILD_DIR/build.ninja" ]]; then
+    local mesa_stamp="$MESA_BUILD_DIR/.sysroot"
+    if [[ ! -f "$MESA_BUILD_DIR/build.ninja" || ! -f "$mesa_stamp" ||
+          "$(cat "$mesa_stamp" 2>/dev/null)" != "$ROOTFS_MNT" ]]; then
         info "Configuring Mesa cross build"
+        rm -rf "$MESA_BUILD_DIR"
         PATH="$CROSS_DIR:$PATH" meson setup "$MESA_BUILD_DIR" "$MESA_SRC_ABS" \
             --cross-file "$CROSS_DIR/aarch64-cross.ini" "${mesa_opts[@]}"
+        printf '%s\n' "$ROOTFS_MNT" >"$mesa_stamp"
     else
         info "Mesa build directory already configured: $MESA_BUILD_DIR"
     fi
