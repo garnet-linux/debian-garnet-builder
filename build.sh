@@ -153,6 +153,7 @@ MESA_BUILD_DIR="$OUT_DIR/mesa-build"
 MESA_STAGE_DIR="$OUT_DIR/mesa-stage"
 KERNEL_OUT="$OUT_DIR/kernel"
 KERNEL_ARTIFACTS="$OUT_DIR/kernel-artifacts"
+MODULE_STAGE_DIR="$OUT_DIR/.kernel-modules-stage"
 STAGE_DIR="$OUT_DIR/.initramfs-root"
 BUSYBOX_CACHE="$OUT_DIR/busybox"
 INITRAMFS_IMG="$OUT_DIR/initramfs.img"
@@ -168,6 +169,7 @@ BOOT_PART_DEV=
 ROOTFS_PART_DEV=
 NEW_DISK=0
 KEEP_ROOTFS=0
+MODULES_INSTALLED=0
 
 if [[ "$mesa_src" = /* ]]; then
     MESA_SRC_ABS=$mesa_src
@@ -660,6 +662,12 @@ install_firmware() {
     as_root tar -xzf "$FW_ABS" -C "$ROOTFS_MNT/lib/firmware"
     [[ -f "$ROOTFS_MNT/lib/firmware/qcom/sm7435/garnet/wpss.mdt" ]] ||
         die "firmware tarball does not provide qcom/sm7435/garnet/wpss.mdt"
+    # The tarball carries a stale Garnet-tplg.bin (PRIMARY_MI2S_RX); the DT and
+    # UCM use QUINARY_MI2S_RX. Install the topology built from topology/garnet.m4.
+    local tplg="$PROJECT_DIR/initramfs-overlay/lib/firmware/qcom/sm7435/Garnet-tplg.bin"
+    [[ -f "$tplg" ]] || die "topology not found: $tplg"
+    as_root install -D -m 0644 "$tplg" \
+        "$ROOTFS_MNT/lib/firmware/qcom/sm7435/Garnet-tplg.bin"
 }
 
 install_desktop_files() {
@@ -751,6 +759,11 @@ install_services() {
 }
 
 install_kernel_modules() {
+    if ((MODULES_INSTALLED)); then
+        info "Kernel modules already installed during this build; skipping duplicate install"
+        return 0
+    fi
+
     if [[ ! -f "$KERNEL_OUT/modules.order" && ! -f "$KERNEL_OUT/modules.builtin" ]]; then
         info "Kernel modules not built in $KERNEL_OUT; skipping kernel module install"
         return 0
@@ -773,15 +786,32 @@ install_kernel_modules() {
     fi
     [[ -n "$krel" ]] || die "could not determine kernel release"
 
+    info "Staging kernel modules for $krel"
+    rm -rf "$MODULE_STAGE_DIR"
+    mkdir -p "$MODULE_STAGE_DIR"
+    (cd "$ksrc" && env "${env_arr[@]}" make O="$KERNEL_OUT" \
+        INSTALL_MOD_PATH="$MODULE_STAGE_DIR" INSTALL_MOD_STRIP=1 DEPMOD=true \
+        modules_install)
+
+    local staged_modules="$MODULE_STAGE_DIR/lib/modules/$krel"
+    [[ -d "$staged_modules" ]] || die "modules_install did not create $staged_modules"
+
+    # Host-side build/source symlinks are meaningless in either destination.
+    rm -f "$staged_modules/build" "$staged_modules/source"
+
+    info "Saving kernel modules in $KERNEL_ARTIFACTS/$krel"
+    mkdir -p "$KERNEL_ARTIFACTS"
+    rm -rf "$KERNEL_ARTIFACTS/$krel"
+    cp -a "$staged_modules" "$KERNEL_ARTIFACTS/$krel"
+
     info "Installing kernel modules for $krel into rootfs"
     as_root rm -rf "$ROOTFS_MNT/lib/modules/$krel"
-    (cd "$ksrc" && as_root env "${env_arr[@]}" make O="$KERNEL_OUT" \
-        INSTALL_MOD_PATH="$ROOTFS_MNT" INSTALL_MOD_STRIP=1 DEPMOD=true \
-        modules_install)
-    # Host-side build/source symlinks are meaningless inside the rootfs.
-    as_root rm -f "$ROOTFS_MNT/lib/modules/$krel/build" \
-        "$ROOTFS_MNT/lib/modules/$krel/source"
+    as_root mkdir -p "$ROOTFS_MNT/lib/modules"
+    as_root cp -a "$staged_modules" "$ROOTFS_MNT/lib/modules/"
     in_chroot depmod -a "$krel"
+    rm -rf "$MODULE_STAGE_DIR"
+
+    MODULES_INSTALLED=1
 }
 
 # ---------------------------------------------------------------------------

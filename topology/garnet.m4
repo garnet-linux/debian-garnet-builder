@@ -13,10 +13,12 @@ STREAM_SG_PCM_ADD(audioreach/subgraph-stream-vol-playback.m4, FRONTEND_DAI_MULTI
 	`S16_LE', 48000, 48000, 2, 2,
 	0x00004001, 0x00004001, 0x00006001, `110000')
 
-# Device SubGraph for Quinary MI2S Playback (LPI GPIO6-9, downstream quin-mi2s)
+# Device SubGraph for Quinary MI2S Playback (LPI GPIO6-9, downstream quin-mi2s).
+# Verified on device: the ADSP only accepts I2S_INTF_CFG with intf_idx 0, only
+# lpaif_type VA starts the graph, and only SD1 (sd_line_idx 2) reaches the smart PA.
 DEVICE_SG_ADD(audioreach/subgraph-device-i2s-playback.m4, `Quinary', QUINARY_MI2S_RX,
 	`S16_LE', 48000, 48000, 2, 2,
-	LPAIF_INTF_TYPE_LPAIF, I2S_INTF_TYPE_QUINARY, SD_LINE_IDX_I2S_SD0, DATA_FORMAT_FIXED_POINT,
+	LPAIF_INTF_TYPE_VA, I2S_INTF_TYPE_PRIMARY, SD_LINE_IDX_I2S_SD1, DATA_FORMAT_FIXED_POINT,
 	0x00004006, 0x00004006, 0x00006060, `QUINARY_MI2S_RX')
 
 STREAM_DEVICE_PLAYBACK_MIXER(QUINARY_MI2S_RX, ``QUINARY_MI2S_RX'', ``MultiMedia1'')
