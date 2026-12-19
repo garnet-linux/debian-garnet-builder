@@ -2,7 +2,7 @@
 
 `garnet.m4` is the AudioReach topology source for the SM7435 garnet sound card
 (`model = "Garnet"`, machine driver `sm7435`). It describes a single playback
-path: `MultiMedia1` frontend -> `PRIMARY_MI2S_RX` backend.
+path: `MultiMedia1` frontend -> `QUINARY_MI2S_RX` backend (LPI GPIO6-9, as downstream).
 
 It uses the generic AudioReach building blocks from
 https://github.com/linux-msm/audioreach-topology:
