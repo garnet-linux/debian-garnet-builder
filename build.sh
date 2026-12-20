@@ -610,14 +610,28 @@ MESA_DEPS=(
 
 configure_base_files() {
     info "Configuring apt sources, hostname and hosts"
-    write_rootfs_file /etc/apt/sources.list 0644 \
-"deb http://deb.debian.org/debian trixie main contrib non-free-firmware
-deb http://deb.debian.org/debian trixie-updates main contrib non-free-firmware
-deb http://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
-deb-src http://deb.debian.org/debian trixie main contrib non-free-firmware
-deb-src http://deb.debian.org/debian trixie-updates main contrib non-free-firmware
-deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
+    local suite=${rootfs_release:?rootfs_release is not configured}
+    local components="main contrib non-free non-free-firmware"
+    local sources="deb http://deb.debian.org/debian $suite $components
+deb-src http://deb.debian.org/debian $suite $components
 "
+    
+    case "$suite" in
+        testing|unstable|sid) ;;
+        *)
+            sources+="deb http://deb.debian.org/debian ${suite}-updates $components
+"
+            sources+="deb-src http://deb.debian.org/debian ${suite}-updates $components
+"
+            sources+="deb http://deb.debian.org/debian-security ${suite}-security $components
+"
+            sources+="deb-src http://deb.debian.org/debian-security ${suite}-security $components
+"
+            ;;
+    esac
+    
+    write_rootfs_file /etc/apt/sources.list 0644 "$sources"
+
     write_rootfs_file /etc/hostname 0644 "garnet
 "
     write_rootfs_file /etc/hosts 0644 \
