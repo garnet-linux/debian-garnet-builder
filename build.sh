@@ -785,11 +785,6 @@ install_services() {
     as_root install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
         "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service"
 
-    info "Installing generic CPU/GPU performance profile service"
-    as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-performance" \
-        "$ROOTFS_MNT/usr/bin/garnet-performance"
-    as_root install -D -m 0644 "$PROJECT_DIR/files/garnet-performance.service" \
-        "$ROOTFS_MNT/etc/systemd/system/garnet-performance.service"
 
     local dm
     for dm in sddm.service gdm3.service greetd.service; do
@@ -800,8 +795,7 @@ install_services() {
     done
     in_chroot systemctl enable \
         garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service \
-        rmtfs.service NetworkManager.service ssh.service grow-rootfs.service \
-        garnet-performance.service "$DISPLAY_MANAGER"
+        rmtfs.service NetworkManager.service ssh.service grow-rootfs.service "$DISPLAY_MANAGER"
     in_chroot systemctl set-default graphical.target
 }
 
@@ -1301,10 +1295,6 @@ stage_deploy_rootfs() {
         "$stage/usr/bin/garnet-wpss-start"
     install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
         "$stage/etc/systemd/system/garnet-wpss.service"
-    install -D -m 0755 "$PROJECT_DIR/files/garnet-performance" \
-        "$stage/usr/bin/garnet-performance"
-    install -D -m 0644 "$PROJECT_DIR/files/garnet-performance.service" \
-        "$stage/etc/systemd/system/garnet-performance.service"
 
     case "$DESKTOP" in
         phosh)
@@ -1421,10 +1411,6 @@ if [ -d "$work/rootfs" ]; then
     fi
     if command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload >/dev/null 2>&1 || true
-        if [ -f /etc/systemd/system/garnet-performance.service ]; then
-            systemctl enable garnet-performance.service >/dev/null 2>&1 || true
-            systemctl restart garnet-performance.service >/dev/null 2>&1 || true
-        fi
     fi
     if [ "$do_ldconfig" = 1 ] && command -v ldconfig >/dev/null 2>&1; then
         ldconfig
