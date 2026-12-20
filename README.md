@@ -52,6 +52,7 @@ rootfs-debian/
 ├── u-boot/                   # U-Boot submodule
 └── build/                    # all generated outputs live here
     ├── debian-garnet.img     # GPT disk image (boot + rootfs partitions)
+    ├── linux-boot.img        # standalone FAT32 boot image (spare boot slot)
     ├── initramfs.img         # recovery initramfs
     ├── u-boot.img            # Android boot image containing U-Boot
     ├── linux-boot_mnt/       # temporary FAT32 boot partition mount point
@@ -77,9 +78,11 @@ sudo apt install debootstrap qemu-user-static binfmt-support \
 
 `mkbootimg` is required for `uboot`; `mkfs.vfat`, `mkfs.ext4`, `sfdisk`, and
 `losetup` (all with `--partscan`) are used to create and loop-mount the GPT
-image `debian-garnet.img` directly. Sudo is used for `losetup`, loop mounts,
-chroot operations, and filesystem formatting. Run `./build.sh` as a normal
-user (not with `sudo`), so host build outputs stay owned by the user.
+image `debian-garnet.img` directly. `ssh` and `setsid` (openssh-client and
+util-linux) are used by the incremental `deploy` command. Sudo is used for
+`losetup`, loop mounts, chroot operations, and filesystem formatting. Run
+`./build.sh` as a normal user (not with `sudo`), so host build outputs stay
+owned by the user.
 
 ## Setup and configuration
 
@@ -145,8 +148,15 @@ The configuration parameters are:
 # Build U-Boot and create build/u-boot.img
 ./build.sh uboot
 
-# Update the boot partition inside build/debian-garnet.img (kernel + DTB + initramfs + extlinux)
+# Create standalone build/linux-boot.img (kernel + DTB + initramfs + extlinux)
 ./build.sh bootimg
+
+# Refresh only the boot partition inside build/debian-garnet.img
+./build.sh bootpart
+
+# Incrementally deploy boot files, modules and rootfs files to a running device
+./build.sh deploy ximi@192.168.0.164
+./build.sh deploy ximi@192.168.0.164 --mesa --rootfs-dir path/to/tree
 
 # Recreate the rootfs from debootstrap instead of updating the existing image
 ./build.sh rootfs --from-scratch
@@ -248,6 +258,12 @@ The full kbuild tree remains in `build/kernel/`.
   `build/u-boot/`:
   `xiaomi_garnet_defconfig qcom-phone.config`, then `make`, then
   `mkbootimg --header_version 4`.
+- `build/linux-boot.img` is a standalone FAT32 boot image sized to fit its
+  contents (minimum 64 MiB; label `GARNET`) containing `/vmlinuz`
+  (kernel `Image`), `/sm7435-xiaomi-garnet.dtb`, `/initramfs.img`, and
+  `/extlinux/extlinux.conf`. It is meant for `fastboot flash` to a spare A/B
+  boot slot so kernel/DTB/initramfs tests do not touch userdata. Build it
+  with `./build.sh bootimg`; `all` also generates it.
 - `build/debian-garnet.img` is a GPT disk image with two partitions:
   - partition 1, GPT name `boot`: a FAT32 filesystem (`boot_part_size`, default
     256 MiB; label `boot`) containing `/vmlinuz` (kernel `Image`),
@@ -255,6 +271,8 @@ The full kbuild tree remains in `build/kernel/`.
     `/extlinux/extlinux.conf` (from `files/extlinux.conf`)
   - partition 2, GPT name `rootfs`: the ext4 root filesystem (label `rootfs`,
     mounted via `root=PARTLABEL=rootfs`)
+  `./build.sh bootpart` refreshes only this nested boot partition in an
+  existing `build/debian-garnet.img`.
 
 ## Mesa source (`mesa-adreno710`)
 
@@ -273,9 +291,60 @@ create a Zink screen and falling back to softpipe/Kopper.
 
 ## Using the image
 
-The resulting image is `build/debian-garnet.img` (GPT). Write it to a USB
-stick or UFS device with `dd`; it contains the FAT32 `boot` partition
-(configured by `boot_part_size`) and the ext4 `rootfs` partition (label
-`rootfs`). The first-boot service expands the rootfs partition and filesystem
-to fill the device it was flashed to. When updating a mounted rootfs instead,
-copy the relevant rootfs contents with `cp -a` (do not use `dd`).
+The full resulting image is `build/debian-garnet.img` (GPT). Write it to a USB
+stick or UFS device with `dd`, or flash it to `userdata` with
+`fastboot flash userdata build/debian-garnet.img`. It contains the FAT32
+`boot` partition (configured by `boot_part_size`) and the ext4 `rootfs`
+partition (label `rootfs`). The first-boot service expands the rootfs
+partition and filesystem to fill the device it was flashed to. When updating a
+mounted rootfs instead, copy the relevant rootfs contents with `cp -a` (do not
+use `dd`).
+
+### Incremental tests without reflashing userdata
+
+- **Kernel/DTB/initramfs via fastboot:** run `./build.sh bootimg` and flash
+  `build/linux-boot.img` to the spare boot slot. If persistent U-Boot is
+  installed in `boot_a`, for example:
+
+  ```sh
+  fastboot flash boot_b build/linux-boot.img
+  fastboot reboot
+  ```
+
+  U-Boot's `extmenu` scans partitions in order, so a FAT partition with
+  `/extlinux/extlinux.conf` in `boot_b` takes precedence over the nested boot
+  partition inside `userdata`. Erase the spare slot (`fastboot erase boot_b`)
+  to fall back to the full image's nested boot partition.
+- **Kernel/DTB/initramfs/modules/rootfs via SSH:** with the device booted and
+  reachable, run:
+
+  ```sh
+  ./build.sh deploy ximi@192.168.0.164
+  ```
+
+  This uploads a small archive and uses the `rootfs_password` from `config` for
+  SSH askpass and remote `sudo`. On the device it updates the first FAT boot
+  partition with `extlinux.conf` in `boot_a`/`boot_b`/nested `PARTLABEL=boot`
+  order, installs the matching kernel modules, and applies the rootfs files
+  generated from `files/` plus the configured `overlay` directory. Add
+  `--mesa` to also push `build/mesa-stage` and run `ldconfig`, or
+  `--rootfs-dir DIR` to merge an extra rootfs tree (for example test files or
+  extracted package changes). The deploy is additive/overwrite-only and does
+  not delete remote files. Reboot after deployment to test the new kernel.
+- **Full rootfs rebuilds and package changes:** `./build.sh rootfs` still
+  updates `build/debian-garnet.img`; use `./build.sh bootpart` before
+  reflashing the full image, or apply package changes directly on the running
+  device over SSH. The full userdata flash is only required for initial
+  installs, partition changes, or testing a complete rebuilt rootfs image.
+
+### CPU/GPU performance profile
+
+`files/garnet-performance` is installed as `garnet-performance.service`
+(generic, not tied to any specific application). At boot it switches all CPU
+cpufreq policies to the `performance` governor, raises each GPU devfreq
+device's `min_freq` to its `max_freq`, and selects the `none` I/O scheduler on
+non-rotational block devices (UFS/eMMC/NVMe), keeping CPU, GPU and storage
+latency low for consistent game and desktop performance. This increases idle
+power use and heat; disable or stop the service if battery life is preferred
+over maximum performance. The incremental `deploy` command enables and
+restarts it.

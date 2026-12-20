@@ -1,0 +1,56 @@
+#!/bin/sh
+# Put all CPU frequency policies, GPU devfreq devices and non-rotational
+# storage devices into a low-latency performance profile at boot.  This is
+# generic system-wide tuning, not tied to any particular application.
+set -u
+
+set_cpu_governors() {
+    for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$policy" ] || continue
+        [ -w "$policy/scaling_governor" ] || continue
+        echo performance >"$policy/scaling_governor" 2>/dev/null || true
+    done
+}
+
+# cpufreq can probe after local-fs on slow firmware paths.  Wait briefly for
+# the policies to appear, then make a second pass for sibling domains.
+i=0
+while [ "$i" -lt 50 ]; do
+    set_cpu_governors
+    [ -d /sys/devices/system/cpu/cpufreq/policy0 ] &&
+        [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ] &&
+        break
+    i=$((i + 1))
+    sleep 0.1
+done
+sleep 0.1
+set_cpu_governors
+
+# Wait briefly for GPU devfreq registration on slower probe paths, then pin
+# every GPU devfreq device to its maximum supported frequency.
+i=0
+found=0
+while [ "$i" -lt 50 ]; do
+    for dev in /sys/class/devfreq/*gpu*; do
+        [ -r "$dev/max_freq" ] || continue
+        [ -w "$dev/min_freq" ] || continue
+        max_freq=$(cat "$dev/max_freq") || continue
+        echo "$max_freq" >"$dev/min_freq" 2>/dev/null &&
+            found=$((found + 1))
+    done
+    [ "$found" -gt 0 ] && break
+    i=$((i + 1))
+    sleep 0.1
+done
+
+# Multi-queue storage such as UFS/eMMC/NVMe does not need a software I/O
+# scheduler.  Skip rotational disks where request merging/ordering helps.
+for queue in /sys/block/*/queue; do
+    [ -r "$queue/rotational" ] || continue
+    [ "$(cat "$queue/rotational" 2>/dev/null)" = 0 ] || continue
+    sched="$queue/scheduler"
+    [ -w "$sched" ] || continue
+    case "$(cat "$sched" 2>/dev/null)" in
+        *none*) echo none >"$sched" 2>/dev/null || true ;;
+    esac
+done

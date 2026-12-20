@@ -1,0 +1,12 @@
+[Unit]
+Description=Set generic CPU, GPU and storage maximum performance profiles
+After=local-fs.target systemd-udev-settle.service
+Before=graphical.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/garnet-performance
+
+[Install]
+WantedBy=multi-user.target
