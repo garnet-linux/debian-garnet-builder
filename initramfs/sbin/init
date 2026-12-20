@@ -20,6 +20,7 @@ USB_READY=0
 RECOVERY_STARTED=0
 CONFIGFS_MOUNTED=0
 RECOVERY_SHELL_PID=
+BUFFYBOARD_PID=
 
 # --------------------------------------------------
 # Mount essential filesystems
@@ -34,6 +35,23 @@ mount -t devtmpfs devtmpfs /dev
 [ -c /dev/console ] && exec 0</dev/console 1>/dev/console 2>&1
 
 cd /
+
+# On-screen keyboard (only present when built with buffyboard_initrd=yes). It
+# is glibc-linked, so run it through its bundled loader. Needs uinput.
+start_buffyboard() {
+    [ -x /opt/buffyboard/buffyboard ] || return 0
+    /opt/buffyboard/lib/ld-linux-aarch64.so.1 --library-path /opt/buffyboard/lib \
+        /opt/buffyboard/buffyboard >/dev/null 2>&1 &
+    BUFFYBOARD_PID=$!
+}
+
+stop_buffyboard() {
+    [ -n "$BUFFYBOARD_PID" ] || return 0
+    kill "$BUFFYBOARD_PID" 2>/dev/null
+    BUFFYBOARD_PID=
+}
+
+start_buffyboard
 
 # --------------------------------------------------
 # Parse kernel command line
@@ -276,9 +294,22 @@ stop_initrd_services() {
 # Recovery environment
 # --------------------------------------------------
 
+# Large console font for the recovery/fail screen (busybox setfont, falling
+# back to loadfont; the font is shipped gzipped).
+set_console_font() {
+    F=/usr/share/consolefonts/Uni2-Terminus28x14.psf.gz
+    [ -f "$F" ] || return 0
+    gunzip -c "$F" > /run/console-font.psf 2>/dev/null || return 0
+    setfont /run/console-font.psf 2>/dev/null ||
+        loadfont < /run/console-font.psf 2>/dev/null
+    rm -f /run/console-font.psf
+}
+
 start_recovery() {
     [ "$RECOVERY_STARTED" = 1 ] && return 0
     RECOVERY_STARTED=1
+
+    set_console_font
 
     echo
     echo "================================"
@@ -482,6 +513,8 @@ continue_root() {
     echo "initrd: root mounted successfully"
 
     stop_initrd_services
+
+    stop_buffyboard
 
     mkdir -p /newroot/dev /newroot/proc /newroot/sys
 

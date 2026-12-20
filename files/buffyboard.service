@@ -1,0 +1,12 @@
+[Unit]
+Description=Buffyboard on-screen keyboard
+After=systemd-udevd.service
+ConditionPathExists=/usr/bin/buffyboard
+
+[Service]
+ExecStartPre=-/sbin/modprobe uinput
+ExecStart=/usr/bin/buffyboard
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

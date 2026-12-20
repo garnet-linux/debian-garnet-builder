@@ -45,8 +45,22 @@ rootfs_password=1234
 rootfs_locales="en_US.UTF-8"
 rootfs_lang=en_US.UTF-8
 
-# Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile.
+# Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile,
+# xfce, lxqt, buffyboard (no desktop: console + on-screen keyboard, compiled
+# from source) or none (no desktop, no keyboard).
 desktop=plasma-mobile
+
+# Also run buffyboard in the recovery initramfs (no/yes). It is compiled during
+# the rootfs build, so run ./build.sh rootfs (or buffyboard) before initrd.
+buffyboard_initrd=no
+
+# buffyboard source: the buffybox git submodule (cross-compiled for
+# desktop=buffyboard or buffyboard_initrd=yes).
+buffybox_src=buffybox
+
+# AudioReach topology building blocks (git submodule) used to compile
+# files/*.m4 into <Name>-tplg.bin.
+audioreach_src=audioreach-topology
 
 # Mesa source directory (relative to this directory, or absolute).
 mesa_src=mesa

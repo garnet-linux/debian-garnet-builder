@@ -1,0 +1,11 @@
+# Console font: Terminus 28x14 (overlay/usr/share/consolefonts).
+ACTIVE_CONSOLES="/dev/tty[1-6]"
+CHARMAP="UTF-8"
+CODESET="guess"
+FONT="Uni2-Terminus28x14.psf.gz"
+VIDEOMODE=
+XKBMODEL="pc105"
+XKBLAYOUT="us"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"

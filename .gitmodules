@@ -7,3 +7,9 @@
 [submodule "mesa"]
 	path = mesa
 	url = https://gitlab.freedesktop.org/mesa/mesa.git
+[submodule "audioreach-topology"]
+	path = audioreach-topology
+	url = https://github.com/linux-msm/audioreach-topology
+[submodule "buffybox"]
+	path = buffybox
+	url = https://gitlab.postmarketos.org/postmarketOS/buffybox.git

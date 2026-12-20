@@ -22,6 +22,7 @@ Commands:
   all       Build kernel, rootfs, initramfs, u-boot and bootable images [default]
   rootfs    Build/update the rootfs image only (includes Mesa build + install)
   mesa      Rebuild Mesa and install it into the existing rootfs image
+  buffyboard  Rebuild buffyboard (from source) and install it into the rootfs image
   kernel    Configure and build the kernel using configs/envs from config
   initrd    Build the recovery initramfs (<output>/initramfs.img)
   uboot     Build u-boot and create <output>/u-boot.img
@@ -61,6 +62,7 @@ COMMAND=all
 DEPLOY_HOST=
 DEPLOY_MESA=0
 DEPLOY_ROOTFS_DIR=
+DEPLOY_CTL_DIR=
 
 # First pass: find --config before sourcing the config file.
 args=("$@")
@@ -134,7 +136,7 @@ while (($#)); do
             DEPLOY_ROOTFS_DIR=$2
             shift 2
             ;;
-        all|rootfs|mesa|kernel)
+        all|rootfs|mesa|kernel|buffyboard)
             COMMAND=$1
             shift
             ;;
@@ -173,8 +175,21 @@ case "${desktop}" in
     gnome) DESKTOP=gnome ;;
     phosh) DESKTOP=phosh ;;
     plasma-mobile|plasmamobile|plasma_mobile) DESKTOP=plasma-mobile ;;
-    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile)" ;;
+    xfce) DESKTOP=xfce ;;
+    lxqt) DESKTOP=lxqt ;;
+    buffyboard) DESKTOP=buffyboard ;;
+    none) DESKTOP=none ;;
+    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile, xfce, lxqt, buffyboard, none)" ;;
 esac
+
+case "${buffyboard_initrd:-no}" in
+    yes|no) ;;
+    *) die "buffyboard_initrd must be 'yes' or 'no' (got '${buffyboard_initrd}')" ;;
+esac
+BUILD_BUFFYBOARD=0
+if [[ "$DESKTOP" == buffyboard || "${buffyboard_initrd:-no}" == yes ]]; then
+    BUILD_BUFFYBOARD=1
+fi
 
 # ---------------------------------------------------------------------------
 # Resolved paths (all generated files live under OUT_DIR)
@@ -196,6 +211,9 @@ KERNEL_ARTIFACTS="$OUT_DIR/kernel-artifacts"
 MODULE_STAGE_DIR="$OUT_DIR/.kernel-modules-stage"
 STAGE_DIR="$OUT_DIR/.initramfs-root"
 BUSYBOX_CACHE="$OUT_DIR/busybox"
+TOPOLOGY_OUT="$OUT_DIR/topology"
+BUFFYBOARD_BUILD_DIR="$OUT_DIR/buffyboard-build"
+BUFFYBOARD_INITRD_DIR="$OUT_DIR/buffyboard-initrd"
 INITRAMFS_IMG="$OUT_DIR/initramfs.img"
 UBOOT_OUT="$OUT_DIR/u-boot"
 UBOOT_IMG="$OUT_DIR/u-boot.img"
@@ -216,6 +234,20 @@ if [[ "$mesa_src" = /* ]]; then
     MESA_SRC_ABS=$mesa_src
 else
     MESA_SRC_ABS="$PROJECT_DIR/$mesa_src"
+fi
+
+buffybox_src=${buffybox_src:-buffybox}
+if [[ "$buffybox_src" = /* ]]; then
+    BUFFYBOX_SRC_DIR=$buffybox_src
+else
+    BUFFYBOX_SRC_DIR="$PROJECT_DIR/$buffybox_src"
+fi
+
+audioreach_src=${audioreach_src:-audioreach-topology}
+if [[ "$audioreach_src" = /* ]]; then
+    AUDIOREACH_SRC_ABS=$audioreach_src
+else
+    AUDIOREACH_SRC_ABS="$PROJECT_DIR/$audioreach_src"
 fi
 
 # Make sbin tools (debootstrap, mkfs.ext4, e2fsck, chroot, ...) visible to
@@ -403,6 +435,10 @@ cleanup_rootfs_mounts() {
 }
 
 cleanup_all() {
+    if [[ -n "${DEPLOY_CTL_DIR:-}" ]]; then
+        ssh -O exit -o ControlPath="$DEPLOY_CTL_DIR/%C" "$DEPLOY_HOST" 2>/dev/null || true
+        rm -rf "$DEPLOY_CTL_DIR"
+    fi
     cleanup_boot_mount
     cleanup_rootfs_mounts
     detach_disk
@@ -489,7 +525,7 @@ write_rootfs_file() {
 BASE_PKGS=(
     systemd-sysv dbus sudo locales console-setup openssh-server
     network-manager tqftpserv qrtr-tools rmtfs protection-domain-mapper
-    kmod e2fsprogs cloud-guest-utils systemd-timesyncd
+    kmod e2fsprogs cloud-guest-utils systemd-timesyncd kbd
 )
 
 DESKTOP_APT_OPTS=()
@@ -531,7 +567,36 @@ case "$DESKTOP" in
             plasma-welcome kwalletmanager libpam-kwallet5 libpam-kwallet-common
         )
         ;;
+    xfce)
+        DESKTOP_LABEL="Xfce"
+        DISPLAY_MANAGER=sddm.service
+        DESKTOP_PKGS=(
+            xfce4 xfce4-terminal xfce4-pulseaudio-plugin network-manager-gnome
+            sddm xserver-xorg dbus-x11
+        )
+        ;;
+    lxqt)
+        DESKTOP_LABEL="LXQt"
+        DISPLAY_MANAGER=sddm.service
+        DESKTOP_PKGS=(lxqt sddm network-manager-gnome xserver-xorg)
+        ;;
+    buffyboard)
+        # No desktop environment: console login plus the on-screen keyboard
+        # (buffyboard is compiled from source, see build_and_install_buffyboard).
+        DESKTOP_LABEL="Buffyboard (console + on-screen keyboard)"
+        DISPLAY_MANAGER=
+        DESKTOP_PKGS=()
+        ;;
+    none)
+        DESKTOP_LABEL="none"
+        DISPLAY_MANAGER=
+        DESKTOP_PKGS=()
+        ;;
 esac
+
+# Build dependencies of buffyboard (cross-compiled against the rootfs sysroot;
+# libudev-dev comes with MESA_DEPS).
+BUFFYBOARD_DEPS=(libinput-dev libxkbcommon-dev libinih-dev libudev-dev)
 
 MESA_DEPS=(
     libdrm-dev libudev-dev libwayland-dev wayland-protocols libwayland-egl-backend-dev
@@ -562,6 +627,11 @@ deb-src http://deb.debian.org/debian-security trixie-security main contrib non-f
     if [[ ! -e "$ROOTFS_MNT/etc/fstab" ]]; then
         write_rootfs_file /etc/fstab 0644 "# UNCONFIGURED FSTAB FOR BASE SYSTEM
 "
+    fi
+    # Mount the U-Boot FAT boot partition (kernel/DTB/initramfs/extlinux) on /boot.
+    if ! grep -qE '^[^#]*[[:space:]]/boot[[:space:]]' "$ROOTFS_MNT/etc/fstab"; then
+        printf '%s\n' "PARTLABEL=boot /boot vfat umask=0077,nofail,x-systemd.device-timeout=5s 0 2" |
+            as_root tee -a "$ROOTFS_MNT/etc/fstab" >/dev/null
     fi
     local apt_pin=/etc/apt/preferences.d/plasma-mobile-no-desktop
     if [[ "$DESKTOP" == plasma-mobile ]]; then
@@ -704,11 +774,36 @@ install_firmware() {
     [[ -f "$ROOTFS_MNT/lib/firmware/qcom/sm7435/garnet/wpss.mdt" ]] ||
         die "firmware tarball does not provide qcom/sm7435/garnet/wpss.mdt"
     # The tarball carries a stale Garnet-tplg.bin (PRIMARY_MI2S_RX); the DT and
-    # UCM use QUINARY_MI2S_RX. Install the topology built from topology/garnet.m4.
-    local tplg="$PROJECT_DIR/initramfs-overlay/lib/firmware/qcom/sm7435/Garnet-tplg.bin"
-    [[ -f "$tplg" ]] || die "topology not found: $tplg"
-    as_root install -D -m 0644 "$tplg" \
-        "$ROOTFS_MNT/lib/firmware/qcom/sm7435/Garnet-tplg.bin"
+    # UCM use QUINARY_MI2S_RX. Install the topologies compiled from files/*.m4.
+    build_topology
+    as_root cp -a --no-preserve=ownership "$TOPOLOGY_OUT/." "$ROOTFS_MNT/lib/firmware/"
+}
+
+# Compile every files/<name>.m4 AudioReach topology into
+# <output>/topology/qcom/sm7435/<Name>-tplg.bin (host tools: m4, alsatplg).
+build_topology() {
+    need_cmd m4
+    need_cmd alsatplg
+    [[ -d "$AUDIOREACH_SRC_ABS" ]] ||
+        die "audioreach-topology not found: $AUDIOREACH_SRC_ABS (git submodule update --init)"
+    local -a srcs=()
+    local m4f name out_dir="$TOPOLOGY_OUT/qcom/sm7435"
+    for m4f in "$PROJECT_DIR"/files/*.m4; do
+        [[ -f "$m4f" ]] && srcs+=("$m4f")
+    done
+    ((${#srcs[@]})) || die "no topology sources (files/*.m4)"
+    mkdir -p "$out_dir" "$TMP_DIR"
+    rm -f "$out_dir"/*-tplg.bin
+    for m4f in "${srcs[@]}"; do
+        name=${m4f##*/}
+        name=${name%.m4}
+        name=${name^}
+        info "Compiling topology $name-tplg.bin"
+        m4 -I "$AUDIOREACH_SRC_ABS" "$m4f" >"$TMP_DIR/$name.conf" ||
+            die "m4 failed for $m4f"
+        alsatplg -c "$TMP_DIR/$name.conf" -o "$out_dir/$name-tplg.bin" -v 1 ||
+            die "alsatplg failed for $name"
+    done
 }
 
 install_desktop_files() {
@@ -746,6 +841,11 @@ First Use=false
                 "$ROOTFS_MNT/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/osd/Osd.qml"
             in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
             ;;
+        buffyboard)
+            info "Installing buffyboard service"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
+                "$ROOTFS_MNT/etc/systemd/system/buffyboard.service"
+            ;;
     esac
 }
 
@@ -765,27 +865,13 @@ install_overlay() {
     for entry in "$overlay_abs"/*; do
         base=${entry##*/}
         [[ "$base" == .gitkeep ]] && continue
-        as_root cp -a "$entry" "$ROOTFS_MNT/"
+        as_root cp -a --no-preserve=ownership "$entry" "$ROOTFS_MNT/"
     done
     shopt -u dotglob nullglob
 }
 
-install_grow_rootfs() {
-    info "Installing first-boot rootfs growth service"
-    as_root install -D -m 0755 "$PROJECT_DIR/files/grow-rootfs" \
-        "$ROOTFS_MNT/usr/bin/grow-rootfs"
-    as_root install -D -m 0644 "$PROJECT_DIR/files/grow-rootfs.service" \
-        "$ROOTFS_MNT/etc/systemd/system/grow-rootfs.service"
-}
-
+# Runs after install_overlay: the units enabled here ship in overlay/.
 install_services() {
-    info "Installing WPSS startup script and service"
-    as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wpss-start" \
-        "$ROOTFS_MNT/usr/bin/garnet-wpss-start"
-    as_root install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
-        "$ROOTFS_MNT/etc/systemd/system/garnet-wpss.service"
-
-
     local dm
     for dm in sddm.service gdm3.service greetd.service; do
         [[ "$dm" == "$DISPLAY_MANAGER" ]] && continue
@@ -793,10 +879,23 @@ install_services() {
             in_chroot systemctl disable "$dm" >/dev/null 2>&1 || true
         fi
     done
-    in_chroot systemctl enable \
-        garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service \
-        rmtfs.service NetworkManager.service ssh.service grow-rootfs.service "$DISPLAY_MANAGER"
-    in_chroot systemctl set-default graphical.target
+    if [[ "$DESKTOP" != buffyboard ]] &&
+       in_chroot systemctl is-enabled buffyboard.service >/dev/null 2>&1; then
+        in_chroot systemctl disable buffyboard.service >/dev/null 2>&1 || true
+    fi
+
+    local -a units=(
+        garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service
+        rmtfs.service NetworkManager.service ssh.service grow-rootfs.service
+    )
+    [[ -n "$DISPLAY_MANAGER" ]] && units+=("$DISPLAY_MANAGER")
+    [[ "$DESKTOP" == buffyboard ]] && units+=(buffyboard.service)
+    in_chroot systemctl enable "${units[@]}"
+    if [[ -n "$DISPLAY_MANAGER" ]]; then
+        in_chroot systemctl set-default graphical.target
+    else
+        in_chroot systemctl set-default multi-user.target
+    fi
 }
 
 install_kernel_modules() {
@@ -970,6 +1069,83 @@ build_and_install_mesa() {
     info "Mesa installed into rootfs"
 }
 
+# ---------------------------------------------------------------------------
+# Buffyboard (on-screen keyboard for the console), compiled from source
+# ---------------------------------------------------------------------------
+# Copy the binary plus every shared library it needs (incl. the glibc loader)
+# into <output>/buffyboard-initrd/opt/buffyboard. The musl initramfs runs it
+# through that loader, see start_buffyboard in initramfs/init.
+bundle_buffyboard_initrd() {
+    local bin=$1 dest="$BUFFYBOARD_INITRD_DIR/opt/buffyboard"
+    local -a todo=(ld-linux-aarch64.so.1)
+    local n m d p
+    rm -rf "$BUFFYBOARD_INITRD_DIR"
+    mkdir -p "$dest/lib"
+    install -m 0755 "$bin" "$dest/buffyboard"
+    while IFS= read -r m; do todo+=("$m"); done < <(
+        aarch64-linux-gnu-readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
+    while ((${#todo[@]})); do
+        n=${todo[0]}
+        todo=("${todo[@]:1}")
+        [[ -e "$dest/lib/$n" ]] && continue
+        p=
+        for d in usr/lib/aarch64-linux-gnu lib/aarch64-linux-gnu usr/lib lib; do
+            if [[ -e "$ROOTFS_MNT/$d/$n" ]]; then
+                p="$ROOTFS_MNT/$d/$n"
+                break
+            fi
+        done
+        [[ -n "$p" ]] || die "buffyboard needs $n, not found in the rootfs"
+        cp -L "$p" "$dest/lib/$n"
+        while IFS= read -r m; do todo+=("$m"); done < <(
+            aarch64-linux-gnu-readelf -d "$dest/lib/$n" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
+    done
+    info "Bundled buffyboard for the initramfs in $BUFFYBOARD_INITRD_DIR"
+}
+
+build_and_install_buffyboard() {
+    local c
+    for c in git meson ninja aarch64-linux-gnu-gcc aarch64-linux-gnu-readelf; do
+        need_cmd "$c"
+    done
+    ensure_packages "Buffyboard build dependencies" --no-install-recommends "${BUFFYBOARD_DEPS[@]}"
+    write_cross_tools
+
+    [[ -f "$BUFFYBOX_SRC_DIR/meson.build" ]] ||
+        die "buffybox not found: $BUFFYBOX_SRC_DIR (git submodule add https://gitlab.postmarketos.org/postmarketOS/buffybox.git buffybox; git submodule update --init --recursive)"
+    # buffybox pulls lvgl in as a nested submodule.
+    git -C "$BUFFYBOX_SRC_DIR" submodule update --init --recursive
+
+    if [[ ! -f "$BUFFYBOARD_BUILD_DIR/build.ninja" ]]; then
+        info "Configuring buffyboard cross build"
+        rm -rf "$BUFFYBOARD_BUILD_DIR"
+        PATH="$CROSS_DIR:$PATH" meson setup "$BUFFYBOARD_BUILD_DIR" "$BUFFYBOX_SRC_DIR" \
+            --cross-file "$CROSS_DIR/aarch64-cross.ini" --prefix=/usr -Dbuildtype=release
+    fi
+    info "Compiling buffyboard"
+    PATH="$CROSS_DIR:$PATH" ninja -C "$BUFFYBOARD_BUILD_DIR" buffyboard/buffyboard
+    local bin="$BUFFYBOARD_BUILD_DIR/buffyboard/buffyboard"
+    [[ -x "$bin" ]] || die "buffyboard binary not produced: $bin"
+
+    info "Installing buffyboard into rootfs"
+    as_root install -D -m 0755 "$bin" "$ROOTFS_MNT/usr/bin/buffyboard"
+    if [[ "${buffyboard_initrd:-no}" == yes ]]; then
+        bundle_buffyboard_initrd "$bin"
+    fi
+}
+
+build_buffyboard_only() {
+    check_chroot_ready
+    [[ -f "$DISK_IMG" ]] || die "disk image not found: $DISK_IMG (run ./build.sh rootfs first)"
+    mkdir -p "$OUT_DIR" "$TMP_DIR"
+    mount_rootfs
+    setup_chroot_mounts
+    build_and_install_buffyboard
+    as_root sync
+    cleanup_rootfs_mounts
+    as_root e2fsck -f -n "$ROOTFS_PART_DEV"
+}
+
 check_chroot_ready() {
     need_cmd debootstrap
     need_cmd mkfs.ext4
@@ -1043,7 +1219,9 @@ build_rootfs() {
 
     configure_base_files
     ensure_packages "Base system" "${BASE_PKGS[@]}"
-    ensure_packages "Desktop: $DESKTOP_LABEL" "${DESKTOP_APT_OPTS[@]}" "${DESKTOP_PKGS[@]}"
+    if ((${#DESKTOP_PKGS[@]})); then
+        ensure_packages "Desktop: $DESKTOP_LABEL" "${DESKTOP_APT_OPTS[@]}" "${DESKTOP_PKGS[@]}"
+    fi
     if [[ "$DESKTOP" == plasma-mobile ]]; then
         in_chroot apt-mark manual "${DESKTOP_PKGS[@]}" >/dev/null
         cleanup_plasma_mobile_packages
@@ -1057,11 +1235,13 @@ build_rootfs() {
     ensure_packages "Mesa build dependencies" --no-install-recommends "${MESA_DEPS[@]}"
     install_firmware
     install_desktop_files
-    install_grow_rootfs
-    install_services
     install_kernel_modules
     build_and_install_mesa
+    if ((BUILD_BUFFYBOARD)); then
+        build_and_install_buffyboard
+    fi
     install_overlay
+    install_services
 
     info "Syncing and unmounting rootfs"
     as_root sync
@@ -1144,6 +1324,19 @@ build_initramfs() {
         else
             info "Initramfs overlay not found ($overlay_abs); skipping"
         fi
+    fi
+
+    # The ASoC card binds before the rootfs is mounted, so the compiled
+    # topology has to be in the initramfs as well.
+    build_topology
+    mkdir -p "$STAGE_DIR/lib/firmware"
+    cp -a "$TOPOLOGY_OUT/." "$STAGE_DIR/lib/firmware/"
+
+    if [[ "${buffyboard_initrd:-no}" == yes ]]; then
+        [[ -x "$BUFFYBOARD_INITRD_DIR/opt/buffyboard/buffyboard" ]] ||
+            die "buffyboard_initrd=yes but no bundle in $BUFFYBOARD_INITRD_DIR (run ./build.sh rootfs or ./build.sh buffyboard first)"
+        info "Adding buffyboard to the initramfs"
+        cp -a "$BUFFYBOARD_INITRD_DIR/." "$STAGE_DIR/"
     fi
 
     mkdir -p "$OUT_DIR"
@@ -1288,13 +1481,6 @@ stage_deploy_rootfs() {
         cp -a "$extra/." "$stage/"
     fi
 
-    install -D -m 0755 "$PROJECT_DIR/files/grow-rootfs" "$stage/usr/bin/grow-rootfs"
-    install -D -m 0644 "$PROJECT_DIR/files/grow-rootfs.service" \
-        "$stage/etc/systemd/system/grow-rootfs.service"
-    install -D -m 0755 "$PROJECT_DIR/files/garnet-wpss-start" \
-        "$stage/usr/bin/garnet-wpss-start"
-    install -D -m 0644 "$PROJECT_DIR/files/garnet-wpss.service" \
-        "$stage/etc/systemd/system/garnet-wpss.service"
 
     case "$DESKTOP" in
         phosh)
@@ -1319,6 +1505,10 @@ stage_deploy_rootfs() {
             printf '[Wallet]\nEnabled=false\nFirst Use=false\n' >"$cfg/kwalletrc"
             chmod 0644 "$cfg/kscreenlockerrc" "$cfg/kwalletrc"
             ;;
+        buffyboard)
+            install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
+                "$stage/etc/systemd/system/buffyboard.service"
+            ;;
     esac
 
     local overlay_abs=${overlay:-}
@@ -1342,7 +1532,6 @@ deploy_device() {
         die "deploy requires a device host (for example: ./build.sh deploy user@192.168.0.123)"
     need_cmd ssh
     need_cmd tar
-    need_cmd setsid
     mkdir -p "$OUT_DIR" "$TMP_DIR"
 
     local stage="$TMP_DIR/deploy"
@@ -1462,23 +1651,20 @@ sync
 echo "deploy: updated boot files on $boot_dev"
 REMOTE_SCRIPT
 
-    if [[ -z "${rootfs_password:-}" ]]; then
-        die "rootfs_password must be set in $CONFIG_FILE for remote sudo deployment"
-    fi
-    local askpass="$TMP_DIR/askpass.sh"
-    printf '#!/bin/sh\nprintf "%%s\\n" %q\n' "$rootfs_password" >"$askpass"
-    chmod 0700 "$askpass"
-
+    # One multiplexed SSH connection: the SSH password (and later the sudo
+    # password) is typed at the terminal, nothing is read from the config.
+    DEPLOY_CTL_DIR=$(mktemp -d /tmp/garnet-ssh.XXXXXX)
     remote_ssh() {
-        SSH_ASKPASS="$askpass" SSH_ASKPASS_REQUIRE=force \
-            setsid -w ssh -o StrictHostKeyChecking=accept-new "$DEPLOY_HOST" "$@"
+        ssh -o StrictHostKeyChecking=accept-new \
+            -o ControlMaster=auto -o ControlPath="$DEPLOY_CTL_DIR/%C" -o ControlPersist=120 \
+            "$DEPLOY_HOST" "$@"
     }
 
     local remote_dir="/tmp/garnet-deploy-$$"
     local mesa_flag=0
     ((DEPLOY_MESA)) && mesa_flag=1
 
-    info "Uploading incremental deploy to $DEPLOY_HOST"
+    info "Uploading incremental deploy to $DEPLOY_HOST (type the SSH password when asked)"
     remote_ssh "mkdir -p '$remote_dir'" || die "SSH connection to $DEPLOY_HOST failed"
     if ! remote_ssh "cat > '$remote_dir/deploy.sh'" <"$remote_script"; then
         remote_ssh "rm -rf '$remote_dir'" 2>/dev/null || true
@@ -1489,9 +1675,8 @@ REMOTE_SCRIPT
         die "failed to upload deploy archive to $DEPLOY_HOST"
     fi
 
-    info "Applying deploy on $DEPLOY_HOST (using remote sudo)"
-    if ! printf '%s\n' "$rootfs_password" |
-        remote_ssh "sudo -S -p '' sh '$remote_dir/deploy.sh' '$remote_dir/deploy.tar' '$krel' '$rootfs_user' '$mesa_flag'"; then
+    info "Applying deploy on $DEPLOY_HOST (type the sudo password when asked)"
+    if ! remote_ssh -t "sudo sh '$remote_dir/deploy.sh' '$remote_dir/deploy.tar' '$krel' '$rootfs_user' '$mesa_flag'"; then
         remote_ssh "rm -rf '$remote_dir'" 2>/dev/null || true
         die "remote deploy failed"
     fi
@@ -1554,9 +1739,9 @@ build_kernel() {
 case "$COMMAND" in
     all)
         build_kernel
-        build_initramfs
         build_uboot
         build_rootfs
+        build_initramfs
         build_boot_partition
         build_linux_boot_image
         ;;
@@ -1565,6 +1750,9 @@ case "$COMMAND" in
         ;;
     mesa)
         build_mesa_only
+        ;;
+    buffyboard)
+        build_buffyboard_only
         ;;
     kernel)
         build_kernel
