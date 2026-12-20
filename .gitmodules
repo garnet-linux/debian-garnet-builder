@@ -1,9 +1,9 @@
-[submodule "mesa-adreno710"]
-	path = mesa-adreno710
-	url = https://github.com/garnet-linux/mesa-adreno710.git
 [submodule "linux"]
 	path = linux
 	url = https://github.com/garnet-linux/linux.git
 [submodule "u-boot"]
 	path = u-boot
 	url = https://github.com/garnet-linux/u-boot/
+[submodule "mesa"]
+	path = mesa
+	url = https://gitlab.freedesktop.org/mesa/mesa.git

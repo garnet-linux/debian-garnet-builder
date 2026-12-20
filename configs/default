@@ -49,9 +49,7 @@ rootfs_lang=en_US.UTF-8
 desktop=plasma-mobile
 
 # Mesa source directory (relative to this directory, or absolute).
-# This is the mesa-for-android-container dev/adreno-main tree with the
-# Adreno 710 support and the "no default zink" EGL fix.
-mesa_src=mesa-adreno710
+mesa_src=mesa
 
 # Rootfs overlay directory (relative to project or absolute); copied on top
 # of everything else in the rootfs.
