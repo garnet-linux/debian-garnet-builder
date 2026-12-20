@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PROJECT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-CONFIG_FILE="$PROJECT_DIR/config"
+CONFIG_FILE="$PROJECT_DIR/build/config"
 
 die() {
     echo "build.sh: error: $*" >&2
