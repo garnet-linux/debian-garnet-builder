@@ -155,8 +155,8 @@ The configuration parameters are:
 ./build.sh bootpart
 
 # Incrementally deploy boot files, modules and rootfs files to a running device
-./build.sh deploy ximi@192.168.0.164
-./build.sh deploy ximi@192.168.0.164 --mesa --rootfs-dir path/to/tree
+./build.sh deploy user@192.168.0.123
+./build.sh deploy user@192.168.0.123 --mesa --rootfs-dir path/to/tree
 
 # Recreate the rootfs from debootstrap instead of updating the existing image
 ./build.sh rootfs --from-scratch
@@ -319,7 +319,7 @@ use `dd`).
   reachable, run:
 
   ```sh
-  ./build.sh deploy ximi@192.168.0.164
+  ./build.sh deploy user@192.168.0.123
   ```
 
   This uploads a small archive and uses the `rootfs_password` from `config` for
