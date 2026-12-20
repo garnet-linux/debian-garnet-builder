@@ -1,12 +1,16 @@
 [Unit]
 Description=Buffyboard on-screen keyboard
-After=systemd-udevd.service
+# Start only once the tty1 login prompt is up (agetty clears the screen when it
+# starts, which would wipe the keyboard if it were drawn earlier) and after
+# console-setup has applied the console font.
+After=systemd-udevd.service console-setup.service getty@tty1.service
+Wants=getty@tty1.service
 ConditionPathExists=/usr/bin/buffyboard
 
 [Service]
-ExecStartPre=-/sbin/modprobe uinput
+ExecStartPre=/bin/sleep 2
 ExecStart=/usr/bin/buffyboard
 Restart=on-failure
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=getty.target

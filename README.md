@@ -73,7 +73,7 @@ sudo apt install debootstrap qemu-user-static binfmt-support \
     gcc-aarch64-linux-gnu g++-aarch64-linux-gnu pkg-config \
     meson ninja-build e2fsprogs libwayland-bin dosfstools mtools \
     build-essential bc bison flex libssl-dev libelf-dev \
-    android-sdk-libsparse-utils m4 alsa-utils git
+    android-sdk-libsparse-utils m4 alsa-utils git scdoc
 ```
 
 `alsatplg` (alsa-utils, recent enough for AudioReach) and `m4` compile the
