@@ -18,11 +18,12 @@ else
   ((${#files[@]})) || { echo "no configs found in configs/" >&2; exit 1; }
 fi
 
-: >config
+mkdir -p build
+: >build/config
 for f in "${files[@]}"; do
-  printf '# --- %s ---\n' "$f" >>config
-  cat "$f" >>config
-  printf '\n' >>config
+  printf '# --- %s ---\n' "$f" >>build/config
+  cat "$f" >>build/config
+  printf '\n' >>build/config
 done
 
 git submodule update --init --recursive
