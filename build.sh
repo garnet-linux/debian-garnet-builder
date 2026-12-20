@@ -766,6 +766,23 @@ configure_locales() {
     in_chroot update-locale "LANG=$rootfs_lang"
 }
 
+# Default console font for the rootfs. console-setup's setupcon (run by
+# console-setup.service at boot) reads /etc/default/console-setup; without it
+# Debian keeps the tiny kernel default font, unreadable on the phone panel.
+configure_console_font() {
+    write_rootfs_file /etc/default/console-setup 644 '# Written by build.sh
+ACTIVE_CONSOLES="/dev/tty[1-6]"
+CHARMAP="UTF-8"
+CODESET="Uni2"
+FONTFACE="Terminus"
+FONTSIZE="14x28"
+VIDEOMODE=
+'
+    # Cache the font so it is applied on the console at boot.
+    in_chroot setupcon --save-only --force ||
+        info "setupcon --save-only failed; font will be applied at first boot"
+}
+
 install_firmware() {
     resolve_fw
     info "Extracting firmware into /lib/firmware"
@@ -887,6 +904,7 @@ install_services() {
     local -a units=(
         garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service
         rmtfs.service NetworkManager.service ssh.service grow-rootfs.service
+        console-setup.service
     )
     [[ -n "$DISPLAY_MANAGER" ]] && units+=("$DISPLAY_MANAGER")
     [[ "$DESKTOP" == buffyboard ]] && units+=(buffyboard.service)
@@ -1232,6 +1250,7 @@ build_rootfs() {
     fi
     configure_user
     configure_locales
+    configure_console_font
     ensure_packages "Mesa build dependencies" --no-install-recommends "${MESA_DEPS[@]}"
     install_firmware
     install_desktop_files
