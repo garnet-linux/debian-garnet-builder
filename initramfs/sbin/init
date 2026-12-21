@@ -38,8 +38,55 @@ cd /
 
 # On-screen keyboard (only present when built with buffyboard_initrd=yes). It
 # is glibc-linked, so run it through its bundled loader. Needs uinput.
+# libinput's path backend requires a udev database entry to consider a device
+# initialized, and buffyboard filters devices by ID_INPUT_* properties. The
+# initramfs has no udevd, so synthesize minimal entries from sysfs.
+setup_input_udev_db() {
+    mkdir -p /run/udev/data
+
+    for dev in /dev/input/event*; do
+        [ -c "$dev" ] || continue
+
+        name=${dev##*/}
+        sys=/sys/class/input/$name
+        [ -d "$sys/device" ] || continue
+
+        devnum=$(cat "$sys/dev" 2>/dev/null)
+        [ -n "$devnum" ] || continue
+
+        props=$(cat "$sys/device/properties" 2>/dev/null)
+        ev=$(cat "$sys/device/capabilities/ev" 2>/dev/null)
+        rel=$(cat "$sys/device/capabilities/rel" 2>/dev/null)
+        [ -n "$props" ] || props=0
+        [ -n "$ev" ] || ev=0
+        [ -n "$rel" ] || rel=0
+        props=$((0x${props%% *}))
+        ev=$((0x${ev%% *}))
+        rel=$((0x${rel%% *}))
+
+        {
+            printf 'I:%s\n' "$(date +%s)"
+            printf 'E:ID_INPUT=1\n'
+            if [ $((ev & 8)) -ne 0 ] && [ $((props & 2)) -ne 0 ]; then
+                printf 'E:ID_INPUT_TOUCHSCREEN=1\n'
+            elif [ $((ev & 8)) -ne 0 ] && [ $((props & 1)) -ne 0 ]; then
+                printf 'E:ID_INPUT_TOUCHPAD=1\n'
+            elif [ $((ev & 4)) -ne 0 ]; then
+                printf 'E:ID_INPUT_MOUSE=1\n'
+            elif [ $((ev & 2)) -ne 0 ]; then
+                printf 'E:ID_INPUT_KEYBOARD=1\n'
+            fi
+            printf 'V:1\n'
+        } > "/run/udev/data/c$devnum"
+    done
+}
+
 start_buffyboard() {
     [ -x /opt/buffyboard/buffyboard ] || return 0
+    if [ -n "$BUFFYBOARD_PID" ] && kill -0 "$BUFFYBOARD_PID" 2>/dev/null; then
+        return 0
+    fi
+    setup_input_udev_db
     /opt/buffyboard/lib/ld-linux-aarch64.so.1 --library-path /opt/buffyboard/lib \
         /opt/buffyboard/buffyboard >/dev/null 2>&1 &
     BUFFYBOARD_PID=$!
@@ -50,8 +97,6 @@ stop_buffyboard() {
     kill "$BUFFYBOARD_PID" 2>/dev/null
     BUFFYBOARD_PID=
 }
-
-start_buffyboard
 
 # --------------------------------------------------
 # Parse kernel command line
@@ -246,6 +291,18 @@ EOF
 # Stop initramfs services
 # --------------------------------------------------
 
+# Kill interactive/recovery shells without touching PID 1 (this init shell).
+kill_recovery_shells() {
+    for p in /proc/[0-9]*; do
+        pid=${p##*/}
+        [ "$pid" = "$$" ] && continue
+        read -r comm < "$p/comm" 2>/dev/null || continue
+        case "$comm" in
+            sh|ash) kill -9 "$pid" 2>/dev/null ;;
+        esac
+    done
+}
+
 stop_initrd_services() {
     echo
     echo "initrd: stopping recovery services"
@@ -256,6 +313,7 @@ stop_initrd_services() {
     fi
 
     killall telnetd 2>/dev/null
+    kill_recovery_shells
 
     if [ -f /run/udhcpd.pid ]; then
         kill "$(cat /run/udhcpd.pid)" 2>/dev/null
@@ -347,6 +405,9 @@ start_recovery() {
     echo "initrd: opening interactive recovery shell..."
     echo "initrd: type continue_boot to resume boot"
     echo
+
+    sleep 2
+    start_buffyboard
 
     /bin/sh -i </dev/console >/dev/console 2>&1 &
     RECOVERY_SHELL_PID=$!
@@ -453,6 +514,13 @@ resolve_root_device() {
 setup_gpt_part() {
     [ -n "$GPT_PART" ] || return 0
     [ "$GPT_LOOP_READY" = 1 ] && return 0
+
+    # A directly specified device (e.g. ROOT=/dev/sdg1) must be used as-is;
+    # only resolve loop subpartitions through the configured GPT container.
+    case "$ROOT" in
+        /dev/loop*p[0-9]*) ;;
+        /dev/*) return 0 ;;
+    esac
 
     echo "initrd: waiting for GPT container $GPT_PART"
     i=0

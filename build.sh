@@ -1129,8 +1129,10 @@ bundle_buffyboard_initrd() {
     rm -rf "$BUFFYBOARD_INITRD_DIR"
     mkdir -p "$dest/lib"
     install -m 0755 "$bin" "$dest/buffyboard"
+    # Force the C locale: localized readelf output does not contain
+    # "Shared library:", which previously left all dependencies out of the bundle.
     while IFS= read -r m; do todo+=("$m"); done < <(
-        aarch64-linux-gnu-readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
+        LC_ALL=C aarch64-linux-gnu-readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
     while ((${#todo[@]})); do
         n=${todo[0]}
         todo=("${todo[@]:1}")
@@ -1145,7 +1147,7 @@ bundle_buffyboard_initrd() {
         [[ -n "$p" ]] || die "buffyboard needs $n, not found in the rootfs"
         cp -L "$p" "$dest/lib/$n"
         while IFS= read -r m; do todo+=("$m"); done < <(
-            aarch64-linux-gnu-readelf -d "$dest/lib/$n" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
+            LC_ALL=C aarch64-linux-gnu-readelf -d "$dest/lib/$n" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
     done
     info "Bundled buffyboard for the initramfs in $BUFFYBOARD_INITRD_DIR"
 }
