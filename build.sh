@@ -536,7 +536,7 @@ case "$DESKTOP" in
         DISPLAY_MANAGER=sddm.service
         DESKTOP_PKGS=(
             plasma-nm plasma-pa kde-plasma-desktop sddm kwin-wayland kwin-x11
-            xserver-xorg konsole dolphin
+            maliit-keyboard xserver-xorg x11-xserver-utils konsole dolphin
         )
         ;;
     gnome)
@@ -544,6 +544,7 @@ case "$DESKTOP" in
         DISPLAY_MANAGER=gdm3.service
         DESKTOP_PKGS=(
             gnome-core gdm3 gnome-tweaks network-manager-gnome xserver-xorg
+            x11-xserver-utils
         )
         ;;
     phosh)
@@ -569,16 +570,20 @@ case "$DESKTOP" in
         ;;
     xfce)
         DESKTOP_LABEL="Xfce"
-        DISPLAY_MANAGER=sddm.service
+        DISPLAY_MANAGER=lightdm.service
         DESKTOP_PKGS=(
             xfce4 xfce4-terminal xfce4-pulseaudio-plugin network-manager-gnome
-            sddm xserver-xorg dbus-x11
+            lightdm lightdm-gtk-greeter onboard onboard-data
+            xserver-xorg x11-xserver-utils dbus-x11
         )
         ;;
     lxqt)
         DESKTOP_LABEL="LXQt"
-        DISPLAY_MANAGER=sddm.service
-        DESKTOP_PKGS=(lxqt sddm network-manager-gnome xserver-xorg)
+        DISPLAY_MANAGER=lightdm.service
+        DESKTOP_PKGS=(
+            lxqt lightdm lightdm-gtk-greeter onboard onboard-data
+            network-manager-gnome xserver-xorg x11-xserver-utils dbus-x11
+        )
         ;;
     buffyboard)
         # No desktop environment: console login plus the on-screen keyboard
@@ -887,6 +892,12 @@ First Use=false
                 "$ROOTFS_MNT/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/osd/Osd.qml"
             in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
             ;;
+        kde)
+            info "Configuring KDE Plasma landscape output for user $rootfs_user"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/kwinoutputconfig.json" \
+                "$ROOTFS_MNT/home/$rootfs_user/.config/kwinoutputconfig.json"
+            in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
+            ;;
         buffyboard)
             info "Installing buffyboard service"
             as_root install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
@@ -919,7 +930,7 @@ install_overlay() {
 # Runs after install_overlay: the units enabled here ship in overlay/.
 install_services() {
     local dm
-    for dm in sddm.service gdm3.service greetd.service; do
+    for dm in sddm.service gdm3.service lightdm.service greetd.service; do
         [[ "$dm" == "$DISPLAY_MANAGER" ]] && continue
         if in_chroot systemctl is-enabled "$dm" >/dev/null 2>&1; then
             in_chroot systemctl disable "$dm" >/dev/null 2>&1 || true
@@ -1574,6 +1585,10 @@ stage_deploy_rootfs() {
             printf '[Wallet]\nEnabled=false\nFirst Use=false\n' >"$cfg/kwalletrc"
             chmod 0644 "$cfg/kscreenlockerrc" "$cfg/kwalletrc"
             ;;
+        kde)
+            install -D -m 0644 "$PROJECT_DIR/files/kwinoutputconfig.json" \
+                "$stage/home/$rootfs_user/.config/kwinoutputconfig.json"
+            ;;
         buffyboard)
             install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
                 "$stage/etc/systemd/system/buffyboard.service"
@@ -1665,7 +1680,8 @@ if [ -d "$work/rootfs" ]; then
     if [ -d "/home/$rootfs_user/.config" ]; then
         chown "$rootfs_user:$rootfs_user" \
             "/home/$rootfs_user/.config/kscreenlockerrc" \
-            "/home/$rootfs_user/.config/kwalletrc" 2>/dev/null || true
+            "/home/$rootfs_user/.config/kwalletrc" \
+            "/home/$rootfs_user/.config/kwinoutputconfig.json" 2>/dev/null || true
     fi
     if command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload >/dev/null 2>&1 || true

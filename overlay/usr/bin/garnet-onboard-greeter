@@ -1,0 +1,16 @@
+#!/bin/sh
+# Auto-start Onboard inside the LightDM greeter, running as the greeter user.
+[ -x /usr/bin/onboard ] || exit 0
+
+start_onboard() {
+    setsid "$@" onboard --startup-delay=1.0 >/dev/null 2>&1 &
+}
+
+if [ "$(id -u)" = 0 ] && id lightdm >/dev/null 2>&1; then
+    start_onboard /usr/sbin/runuser -u lightdm -- \
+        env HOME=/var/lib/lightdm DISPLAY="${DISPLAY:-:0}" \
+        XAUTHORITY="${XAUTHORITY:-/var/lib/lightdm/.Xauthority}"
+else
+    start_onboard env DISPLAY="${DISPLAY:-:0}"
+fi
+exit 0

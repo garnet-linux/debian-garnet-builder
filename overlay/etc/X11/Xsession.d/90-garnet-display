@@ -1,0 +1,6 @@
+# Landscape phone panel + 2x UI scaling for X11 desktop sessions
+# (Xfce, LXQt, GNOME on X11, and Plasma on X11).
+/usr/bin/garnet-display-setup || true
+export GDK_SCALE=2
+export QT_SCALE_FACTOR=2
+export QT_AUTO_SCREEN_SCALE_FACTOR=0

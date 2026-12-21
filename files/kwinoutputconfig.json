@@ -1,0 +1,37 @@
+[
+    {
+        "name": "outputs",
+        "data": [
+            {
+                "connectorName": "DSI-1",
+                "mode": {
+                    "width": 1220,
+                    "height": 2712,
+                    "refreshRate": 120000
+                },
+                "scale": 2,
+                "transform": "Rotated90"
+            }
+        ]
+    },
+    {
+        "name": "setups",
+        "data": [
+            {
+                "lidClosed": false,
+                "outputs": [
+                    {
+                        "enabled": true,
+                        "outputIndex": 0,
+                        "position": {
+                            "x": 0,
+                            "y": 0
+                        },
+                        "priority": 1,
+                        "replicationSource": ""
+                    }
+                ]
+            }
+        ]
+    }
+]

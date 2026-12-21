@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Onboard
+Comment=Auto-start the Onboard on-screen keyboard
+Exec=onboard --startup-delay=3.0
+Icon=onboard
+NoDisplay=true
+X-GNOME-AutoRestart=true
+OnlyShowIn=XFCE;LXQt;

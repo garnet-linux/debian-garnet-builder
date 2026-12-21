@@ -1,0 +1,4 @@
+#!/bin/sh
+# Rotate the SDDM greeter to landscape before it starts.
+/usr/bin/garnet-display-setup
+exit 0

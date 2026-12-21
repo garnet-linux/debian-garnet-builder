@@ -1,0 +1,10 @@
+#!/bin/sh
+# Rotate the portrait phone panel to landscape for X11 display servers.
+# Used by LightDM/GDM/SDDM greeters and X11 desktop sessions.
+command -v xrandr >/dev/null 2>&1 || exit 0
+[ -n "${DISPLAY:-}" ] || exit 0
+
+xrandr --query 2>/dev/null | awk '/ connected/ { print $1 }' | while IFS= read -r output; do
+    [ -n "$output" ] || continue
+    xrandr --output "$output" --rotate left 2>/dev/null || true
+done

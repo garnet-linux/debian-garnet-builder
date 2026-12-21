@@ -1,0 +1,4 @@
+# Use Maliit as the KWin virtual keyboard (like Plasma Mobile), pre-enabled.
+[Wayland]
+InputMethod[$e]=/usr/share/applications/com.github.maliit.keyboard.desktop
+VirtualKeyboardEnabled=true
