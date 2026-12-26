@@ -30,9 +30,7 @@ busybox_link=https://github.com/shutingrz/busybox-static-binaries-fat/raw/refs/h
 initramfs_overlay=initramfs-overlay
 
 # Rootfs image settings.
-# Boot partition size in the GPT image (kernel/DTB/initramfs/extlinux FAT32).
-boot_part_size=256M
-# auto = use a 16G rootfs partition while building, shrink partition+filesystem
+# auto = use a 16G ext4 image while building, shrink it
 # to contents + 512M afterwards, and expand to the full USB/UFS size on first
 # boot. A size like 12G forces a fixed initial/build size (no auto shrink;
 # first-boot expansion still runs).

@@ -1,6 +1,6 @@
 #!/bin/sh
-# First-boot rootfs growth: expand the root partition (if any) and ext4
-# filesystem to fill the whole USB stick / UFS partition it was flashed to.
+# First-boot rootfs growth: expand the ext4 filesystem to fill
+# the partition it was flashed to.
 set -u
 
 MARKER=/var/lib/grow-rootfs/done
@@ -9,14 +9,7 @@ MARKER=/var/lib/grow-rootfs/done
 root=$(findmnt -n -o SOURCE / 2>/dev/null) || exit 0
 [ -b "$root" ] || exit 0
 
-# Grow the partition if root is a partition and growpart is available.
-partnum=$(cat "/sys/class/block/$(basename "$root")/partition" 2>/dev/null || true)
-parent=$(lsblk -ndo PKNAME "$root" 2>/dev/null | head -n 1 || true)
-if [ -n "$partnum" ] && [ -n "$parent" ] && command -v growpart >/dev/null 2>&1; then
-    growpart "/dev/$parent" "$partnum" >/dev/null 2>&1 || true
-    command -v partx >/dev/null 2>&1 && partx -u "$root" >/dev/null 2>&1 || true
-fi
-
+# Only the filesystem is grown. The phone's GPT must never be rewritten.
 if command -v resize2fs >/dev/null 2>&1; then
     resize2fs "$root" >/dev/null 2>&1 || true
 fi
