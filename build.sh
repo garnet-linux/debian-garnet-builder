@@ -26,7 +26,8 @@ Commands:
   kernel    Configure and build the kernel using configs/envs from config
   initrd    Build the recovery initramfs (<output>/initramfs.img)
   uboot     Build u-boot and create <output>/u-boot.img
-  esp       Stage kernel, DTB, initramfs and XimisBL entries in <output>/esp
+  ximisbl   Build XimisBL (<output>/ximisbl/BOOTAA64.EFI)
+  esp       Build XimisBL and stage a complete ESP in <output>/esp
   deploy    Push boot files, kernel modules, and staged rootfs files to a
             running device over SSH (incremental test deploy, no full flash)
 
@@ -134,7 +135,7 @@ while (($#)); do
             DEPLOY_ROOTFS_DIR=$2
             shift 2
             ;;
-        all|rootfs|mesa|kernel|buffyboard)
+        all|rootfs|mesa|kernel|buffyboard|ximisbl)
             COMMAND=$1
             shift
             ;;
@@ -211,6 +212,7 @@ INITRAMFS_IMG="$OUT_DIR/initramfs.img"
 UBOOT_OUT="$OUT_DIR/u-boot"
 UBOOT_IMG="$OUT_DIR/u-boot.img"
 ESP_DIR="$OUT_DIR/esp"
+XBL_OUT="$OUT_DIR/ximisbl"
 DISK_IMG="$OUT_DIR/debian-garnet.img"
 AUTO_BUILD_SIZE=16G
 LOOP_DEV=
@@ -1378,9 +1380,27 @@ stage_boot_files() {
     cp -f "$PROJECT_DIR/files/entries.ini" "$stage/XimisBL/entries.ini"
 }
 
+build_ximisbl() {
+    need_cmd make
+    need_cmd clang
+    need_cmd ld.lld
+    local xsrc=${xbl_src:-XimisBL}
+    [[ "$xsrc" = /* ]] || xsrc="$PROJECT_DIR/$xsrc"
+    [[ -f "$xsrc/Makefile" ]] ||
+        die "XimisBL source not found: $xsrc (git clone https://github.com/ximiyad123/XimisBL)"
+    info "Building XimisBL"
+    make -C "$xsrc" BUILD="$XBL_OUT" -j"$jobs"
+}
+
 build_esp() {
+    local xsrc=${xbl_src:-XimisBL}
+    [[ "$xsrc" = /* ]] || xsrc="$PROJECT_DIR/$xsrc"
+    build_ximisbl
     stage_boot_files "$ESP_DIR"
-    info "XimisBL files ready in $ESP_DIR"
+    install -D -m 0644 "$XBL_OUT/BOOTAA64.EFI" "$ESP_DIR/EFI/BOOT/BOOTAA64.EFI"
+    sed 's/^default *=.*/default = Linux/' "$xsrc/config/config.ini" \
+        >"$ESP_DIR/XimisBL/config.ini"
+    info "ESP ready in $ESP_DIR"
 }
 
 # ---------------------------------------------------------------------------
@@ -1679,6 +1699,9 @@ case "$COMMAND" in
         ;;
     uboot)
         build_uboot
+        ;;
+    ximisbl)
+        build_ximisbl
         ;;
     esp)
         build_esp

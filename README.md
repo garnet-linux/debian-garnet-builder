@@ -292,9 +292,10 @@ create a Zink screen and falling back to softpipe/Kopper.
 with `fastboot flash userdata build/debian-garnet.img`. The first-boot service
 grows the filesystem to the partition size; the partition table is not touched.
 
-Booting is done by [XimisBL](https://github.com/ximiyad123/XimisBL). Run
-`./build.sh esp` and copy `build/esp/linux/` to the ESP that holds XimisBL, then
-merge the entries from `build/esp/XimisBL/entries.ini` into yours.
+Booting is done by [XimisBL](https://github.com/ximiyad123/XimisBL). Clone it
+into `XimisBL/` (needs `clang` and `lld`), run `./build.sh esp` and copy the
+contents of `build/esp/` to the EFI system partition. This replaces any existing
+`config.ini` and `entries.ini` there.
 
 `./build.sh deploy user@host` updates `\linux\` on the FAT partition that has
 `XimisBL/entries.ini`, plus kernel modules and rootfs files, over SSH.

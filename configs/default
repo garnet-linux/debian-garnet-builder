@@ -70,5 +70,8 @@ overlay=overlay
 # Extra packages to install into the rootfs (space-separated).
 additional_pkgs=""
 
+# XimisBL source tree (git clone https://github.com/ximiyad123/XimisBL).
+xbl_src=XimisBL
+
 # u-boot source tree (git submodule).
 uboot_src=u-boot

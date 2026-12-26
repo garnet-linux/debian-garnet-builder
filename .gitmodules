@@ -13,3 +13,6 @@
 [submodule "buffybox"]
 	path = buffybox
 	url = https://gitlab.postmarketos.org/postmarketOS/buffybox.git
+[submodule "XimisBL"]
+	path = XimisBL
+	url = https://github.com/ximiyad123/XimisBL
