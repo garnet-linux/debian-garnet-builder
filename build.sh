@@ -217,7 +217,6 @@ DISK_IMG="$OUT_DIR/debian-garnet.img"
 AUTO_BUILD_SIZE=16G
 LOOP_DEV=
 ROOTFS_PART_DEV=
-NEW_DISK=0
 MODULES_INSTALLED=0
 
 if [[ "$mesa_src" = /* ]]; then
@@ -312,8 +311,10 @@ ensure_disk_image() {
     fi
     info "Creating ext4 image $DISK_IMG"
     mkdir -p "$OUT_DIR"
+    need_cmd mkfs.ext4
     truncate -s "$bytes" "$DISK_IMG"
-    NEW_DISK=1
+    mkfs.ext4 -q -F -L "$rootfs_label" "$DISK_IMG" ||
+        { rm -f "$DISK_IMG"; die "mkfs.ext4 failed for $DISK_IMG"; }
 }
 
 detach_disk() {
@@ -327,11 +328,6 @@ attach_disk() {
     [[ -n "$LOOP_DEV" ]] && return 0
     ensure_disk_image
     need_cmd losetup
-    if [[ "$NEW_DISK" == 1 ]]; then
-        need_cmd mkfs.ext4
-        mkfs.ext4 -q -F -L "$rootfs_label" "$DISK_IMG"
-        NEW_DISK=0
-    fi
     LOOP_DEV=$(as_root losetup --find --show "$DISK_IMG") ||
         die "losetup failed for $DISK_IMG"
     [[ -n "$LOOP_DEV" ]] || die "losetup failed for $DISK_IMG"
