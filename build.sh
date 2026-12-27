@@ -956,6 +956,7 @@ EOF
 c = '$CROSS_DIR/aarch64-gcc'
 cpp = '$CROSS_DIR/aarch64-g++'
 ar = 'aarch64-linux-gnu-ar'
+nm = 'aarch64-linux-gnu-nm'
 strip = 'aarch64-linux-gnu-strip'
 objcopy = 'aarch64-linux-gnu-objcopy'
 pkgconfig = '$CROSS_DIR/aarch64-pkg-config'
@@ -973,15 +974,89 @@ endian = 'little'
 EOF
 }
 
-build_and_install_mesa() {
-    need_cmd meson
-    need_cmd ninja
-    need_cmd aarch64-linux-gnu-gcc
-    need_cmd aarch64-linux-gnu-g++
-    need_cmd wayland-scanner
+# Mesa is cross-compiled inside a trixie chroot of the host's own architecture:
+# the compiler runs natively (no qemu), and it can only see the target release's
+# glibc and libraries, never the host distro's.
+in_builder() {
+    as_root chroot "$OUT_DIR/mesa-builder" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C "$@"
+}
 
+builder_mount() {
+    as_root mkdir -p "$OUT_DIR/mesa-builder$2"
+    as_root mount --bind "$1" "$OUT_DIR/mesa-builder$2"
+    EXTRA_MOUNTS+=("$OUT_DIR/mesa-builder$2")
+}
+
+setup_mesa_builder() {
+    local dir="$OUT_DIR/mesa-builder" d
+    if [[ ! -e "$dir/.bootstrapped" ]]; then
+        info "Bootstrapping the Mesa build chroot (first run only)"
+        as_root rm -rf --one-file-system "$dir"
+        as_root debootstrap --variant=minbase "$rootfs_release" "$dir" "$rootfs_mirror"
+        as_root touch "$dir/.bootstrapped"
+    fi
+    for d in /dev /dev/pts /proc /sys; do
+        builder_mount "$d" "$d"
+    done
+    as_root cp -L /etc/resolv.conf "$dir/etc/resolv.conf"
+
+    local p
+    local -a pkgs=(
+        crossbuild-essential-arm64 meson ninja-build pkgconf bison flex
+        glslang-tools python3-mako python3-yaml python3-packaging
+        libwayland-bin libwayland-dev wayland-protocols
+    )
+    for p in "${MESA_DEPS[@]}"; do
+        [[ "$p" == vulkan-tools || "$p" == wayland-protocols ]] || pkgs+=("$p:arm64")
+    done
+    in_builder dpkg --add-architecture arm64
+    in_builder apt-get update
+    in_builder apt-get install -y --no-install-recommends "${pkgs[@]}"
+
+    # trixie's wayland-scanner predates the "frozen" attribute used by Mesa's
+    # bundled wayland-protocols, so --strict fails there. Drop only that flag.
+    in_builder dpkg-divert --local --rename --add /usr/bin/wayland-scanner
+    as_root tee "$dir/usr/bin/wayland-scanner" >/dev/null <<'EOF'
+#!/bin/bash
+args=()
+for a; do
+    [[ $a == --strict ]] || args+=("$a")
+done
+exec /usr/bin/wayland-scanner.distrib "${args[@]}"
+EOF
+    as_root chmod 755 "$dir/usr/bin/wayland-scanner"
+
+    as_root tee "$dir/etc/aarch64-cross.ini" >/dev/null <<'EOF'
+[binaries]
+c = 'aarch64-linux-gnu-gcc'
+cpp = 'aarch64-linux-gnu-g++'
+ar = 'aarch64-linux-gnu-ar'
+nm = 'aarch64-linux-gnu-nm'
+strip = 'aarch64-linux-gnu-strip'
+pkg-config = 'pkg-config'
+wayland-scanner = '/usr/bin/wayland-scanner'
+
+[properties]
+needs_exe_wrapper = true
+pkg_config_libdir = ['/usr/lib/aarch64-linux-gnu/pkgconfig', '/usr/share/pkgconfig']
+
+[host_machine]
+system = 'linux'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+EOF
+}
+
+build_and_install_mesa() {
     [[ -d "$MESA_SRC_ABS" ]] || die "Mesa source not found: $MESA_SRC_ABS"
-    write_cross_tools
+    setup_mesa_builder
+
+    local build="$OUT_DIR/mesa-build-cross"
+    mkdir -p "$build" "$MESA_STAGE_DIR"
+    builder_mount "$MESA_SRC_ABS" /mnt/mesa-src
+    builder_mount "$build" /mnt/mesa-build
+    builder_mount "$MESA_STAGE_DIR" /mnt/mesa-stage
 
     local -a mesa_opts=(
         --prefix=/usr
@@ -1003,26 +1078,18 @@ build_and_install_mesa() {
         -Dgallium-rusticl=false
     )
 
-    local mesa_stamp="$MESA_BUILD_DIR/.sysroot"
-    local mesa_cfg_rev="upstream-26.3.1"
-    if [[ ! -f "$MESA_BUILD_DIR/build.ninja" || ! -f "$mesa_stamp" ||
-          "$(cat "$mesa_stamp" 2>/dev/null)" != "$ROOTFS_MNT $mesa_cfg_rev" ]]; then
-        info "Configuring Mesa cross build"
-        rm -rf "$MESA_BUILD_DIR"
-        PATH="$CROSS_DIR:$PATH" meson setup "$MESA_BUILD_DIR" "$MESA_SRC_ABS" \
-            --cross-file "$CROSS_DIR/aarch64-cross.ini" "${mesa_opts[@]}"
-        printf '%s %s\n' "$ROOTFS_MNT" "$mesa_cfg_rev" >"$mesa_stamp"
-    else
-        info "Mesa build directory already configured: $MESA_BUILD_DIR"
+    if [[ ! -f "$build/build.ninja" ]]; then
+        info "Configuring Mesa"
+        in_builder meson setup /mnt/mesa-build /mnt/mesa-src \
+            --cross-file /etc/aarch64-cross.ini --wrap-mode=nodownload "${mesa_opts[@]}"
     fi
 
     info "Compiling Mesa"
-    PATH="$CROSS_DIR:$PATH" ninja -C "$MESA_BUILD_DIR"
+    in_builder ninja -C /mnt/mesa-build -j "$jobs"
 
     info "Staging Mesa install"
-    rm -rf "$MESA_STAGE_DIR"
-    PATH="$CROSS_DIR:$PATH" DESTDIR="$MESA_STAGE_DIR" \
-        meson install -C "$MESA_BUILD_DIR" --no-rebuild
+    as_root find "$MESA_STAGE_DIR" -mindepth 1 -delete
+    in_builder env DESTDIR=/mnt/mesa-stage meson install -C /mnt/mesa-build --no-rebuild
 
     [[ -f "$MESA_STAGE_DIR/usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0.0.0" ]] ||
         die "Mesa stage is missing libEGL_mesa.so.0.0.0"
@@ -1035,6 +1102,9 @@ build_and_install_mesa() {
     tar -C "$MESA_STAGE_DIR/usr" -cf - . |
         as_root tar -C "$ROOTFS_MNT/usr" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
     in_chroot ldconfig
+    if in_chroot ldd /usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0 2>&1 | grep 'not found'; then
+        die "installed Mesa has unresolved libraries or symbol versions"
+    fi
     info "Mesa installed into rootfs"
 }
 
