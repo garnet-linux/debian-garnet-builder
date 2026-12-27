@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Debian trixie arm64 rootfs + kernel builder for Redmi Note 13 Pro 5G (garnet).
 set -euo pipefail
+umask 022
 
 PROJECT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 CONFIG_FILE="$PROJECT_DIR/build/config"
@@ -27,7 +28,7 @@ Commands:
   initrd    Build the recovery initramfs (<output>/initramfs.img)
   uboot     Build u-boot and create <output>/u-boot.img
   ximisbl   Build XimisBL (<output>/ximisbl/BOOTAA64.EFI)
-  esp       Build XimisBL and stage a complete ESP in <output>/esp
+  esp       Build XimisBL and <output>/esp.img (mounted on <output>/esp)
   deploy    Push boot files, kernel modules, and staged rootfs files to a
             running device over SSH (incremental test deploy, no full flash)
 
@@ -212,6 +213,8 @@ INITRAMFS_IMG="$OUT_DIR/initramfs.img"
 UBOOT_OUT="$OUT_DIR/u-boot"
 UBOOT_IMG="$OUT_DIR/u-boot.img"
 ESP_DIR="$OUT_DIR/esp"
+ESP_IMG="$OUT_DIR/esp.img"
+ESP_MOUNTED=0
 XBL_OUT="$OUT_DIR/ximisbl"
 DISK_IMG="$OUT_DIR/debian-garnet.img"
 AUTO_BUILD_SIZE=16G
@@ -357,11 +360,18 @@ cleanup_rootfs_mounts() {
     fi
 }
 
+cleanup_esp_mount() {
+    ((ESP_MOUNTED)) || return 0
+    as_root umount "$ESP_DIR" || return 0
+    ESP_MOUNTED=0
+}
+
 cleanup_all() {
     if [[ -n "${DEPLOY_CTL_DIR:-}" ]]; then
         ssh -O exit -o ControlPath="$DEPLOY_CTL_DIR/%C" "$DEPLOY_HOST" 2>/dev/null || true
         rm -rf "$DEPLOY_CTL_DIR"
     fi
+    cleanup_esp_mount
     cleanup_rootfs_mounts
     detach_disk
 }
@@ -823,14 +833,8 @@ install_overlay() {
         return 0
     fi
     info "Applying rootfs overlay from $overlay_abs"
-    local entry base
-    shopt -s dotglob nullglob
-    for entry in "$overlay_abs"/*; do
-        base=${entry##*/}
-        [[ "$base" == .gitkeep ]] && continue
-        as_root cp -a --no-preserve=ownership "$entry" "$ROOTFS_MNT/"
-    done
-    shopt -u dotglob nullglob
+    tar -C "$overlay_abs" --exclude=./.gitkeep -cf - . |
+        as_root tar -C "$ROOTFS_MNT" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
 }
 
 # Runs after install_overlay: the units enabled here ship in overlay/.
@@ -1028,7 +1032,8 @@ build_and_install_mesa() {
     # copying our Mesa build in.
     as_root rm -f "$ROOTFS_MNT"/usr/lib/aarch64-linux-gnu/libgallium-*.so
     as_root rm -f "$ROOTFS_MNT"/usr/lib/aarch64-linux-gnu/dri/*_drv_video.so
-    as_root cp -a "$MESA_STAGE_DIR/usr/." "$ROOTFS_MNT/usr/"
+    tar -C "$MESA_STAGE_DIR/usr" -cf - . |
+        as_root tar -C "$ROOTFS_MNT/usr" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
     in_chroot ldconfig
     info "Mesa installed into rootfs"
 }
@@ -1389,14 +1394,39 @@ build_ximisbl() {
 }
 
 build_esp() {
+    need_cmd mkfs.vfat
+    need_cmd mountpoint
     local xsrc=${xbl_src:-XimisBL}
     [[ "$xsrc" = /* ]] || xsrc="$PROJECT_DIR/$xsrc"
+    local stage="$TMP_DIR/esp-stage" size_mb
+
     build_ximisbl
-    stage_boot_files "$ESP_DIR"
-    install -D -m 0644 "$XBL_OUT/BOOTAA64.EFI" "$ESP_DIR/EFI/BOOT/BOOTAA64.EFI"
+    stage_boot_files "$stage"
+    install -D -m 0644 "$XBL_OUT/BOOTAA64.EFI" "$stage/EFI/BOOT/BOOTAA64.EFI"
     sed 's/^default *=.*/default = Linux/' "$xsrc/config/config.ini" \
-        >"$ESP_DIR/XimisBL/config.ini"
-    info "ESP ready in $ESP_DIR"
+        >"$stage/XimisBL/config.ini"
+
+    if [[ "${esp_size:-auto}" == auto ]]; then
+        size_mb=$(($(du -sk "$stage" | cut -f1) / 1024 + 32))
+    else
+        size_mb=$(($(parse_size_bytes "$esp_size") / 1024 / 1024))
+    fi
+
+    mkdir -p "$ESP_DIR"
+    ! mountpoint -q "$ESP_DIR" || die "$ESP_DIR is mounted; unmount it first"
+    info "Creating ${size_mb}M ESP image $ESP_IMG"
+    rm -rf "$ESP_DIR" "$ESP_IMG"
+    mkdir -p "$ESP_DIR"
+    truncate -s "${size_mb}M" "$ESP_IMG"
+    # 4096-byte sectors to match the phone's UFS.
+    mkfs.vfat -S "${esp_sector_size:-4096}" -n ESP "$ESP_IMG" >/dev/null
+    as_root mount -o "loop,uid=$(id -u),gid=$(id -g)" "$ESP_IMG" "$ESP_DIR"
+    ESP_MOUNTED=1
+    cp -r "$stage/." "$ESP_DIR/" || die "ESP files do not fit; raise esp_size in config"
+    sync
+    cleanup_esp_mount
+    rm -rf "$stage"
+    info "ESP image ready: $ESP_IMG"
 }
 
 # ---------------------------------------------------------------------------
@@ -1510,6 +1540,7 @@ deploy_device() {
     cat >"$remote_script" <<'REMOTE_SCRIPT'
 #!/bin/sh
 set -eu
+umask 022
 archive=$1
 krel=$2
 rootfs_user=$3
@@ -1530,7 +1561,7 @@ trap cleanup EXIT
 tar -C "$work" -xf "$archive"
 
 if [ -d "$work/rootfs" ]; then
-    tar -C "$work/rootfs" -cpf - . | tar -C / -xpf - --no-same-owner
+    tar -C "$work/rootfs" -cpf - . | tar -C / -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
     if [ -d "/home/$rootfs_user/.config" ]; then
         chown "$rootfs_user:$rootfs_user" \
             "/home/$rootfs_user/.config/kscreenlockerrc" \

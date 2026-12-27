@@ -293,9 +293,9 @@ with `fastboot flash userdata build/debian-garnet.img`. The first-boot service
 grows the filesystem to the partition size; the partition table is not touched.
 
 Booting is done by [XimisBL](https://github.com/ximiyad123/XimisBL). Clone it
-into `XimisBL/` (needs `clang` and `lld`), run `./build.sh esp` and copy the
-contents of `build/esp/` to the EFI system partition. This replaces any existing
-`config.ini` and `entries.ini` there.
+into `XimisBL/` (needs `clang` and `lld`), run `./build.sh esp` and flash
+`build/esp.img` to the EFI system partition. This replaces everything on it. To
+inspect the image: `sudo mount -o loop build/esp.img build/esp`.
 
 `./build.sh deploy user@host` updates `\linux\` on the FAT partition that has
 `XimisBL/entries.ini`, plus kernel modules and rootfs files, over SSH.

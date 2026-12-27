@@ -73,5 +73,9 @@ additional_pkgs=""
 # XimisBL source tree (git clone https://github.com/ximiyad123/XimisBL).
 xbl_src=XimisBL
 
+# ESP image size (auto = contents + 32M) and FAT sector size.
+esp_size=auto
+esp_sector_size=4096
+
 # u-boot source tree (git submodule).
 uboot_src=u-boot
