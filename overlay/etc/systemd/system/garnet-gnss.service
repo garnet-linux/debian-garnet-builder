@@ -6,6 +6,7 @@ After=ModemManager.service gpsd.service
 [Service]
 ExecStart=/usr/local/bin/garnet-gnss
 KillSignal=SIGINT
+RuntimeDirectory=garnet-gnss
 Restart=always
 RestartSec=10
 

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # GNSS bridge: drives the modem's QMI LOC service over QRTR and sends NMEA
-# to gpsd on udp://127.0.0.1:5000.
-import socket, struct, subprocess, time
+# to gpsd on udp://127.0.0.1:5000 and to GeoClue on a unix socket.
+import grp, os, socket, struct, subprocess, time
 
 LOC_SERVICE = 16
 MASTER_KEY = 0xBAABCDEF  # as sent by Android's location HAL
@@ -65,11 +65,43 @@ def drain(seconds=1):
 out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
 
+# GeoClue connects to this socket ([network-nmea] nmea-socket)
+NMEA_SOCKET = '/run/garnet-gnss/nmea.sock'
+os.makedirs(os.path.dirname(NMEA_SOCKET), exist_ok=True)
+if os.path.exists(NMEA_SOCKET):
+    os.unlink(NMEA_SOCKET)
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(NMEA_SOCKET)
+os.chown(NMEA_SOCKET, -1, grp.getgrnam('geoclue').gr_gid)
+os.chmod(NMEA_SOCKET, 0o660)
+server.listen()
+server.setblocking(False)
+clients = []
+
+
+def accept_clients():
+    try:
+        while True:
+            client, _ = server.accept()
+            client.setblocking(False)
+            clients.append(client)
+    except BlockingIOError:
+        pass
+
+
 def nmea(body):
     c = 0
     for ch in body:
         c ^= ord(ch)
-    out.sendto(f'${body}*{c:02X}\r\n'.encode(), ('127.0.0.1', 5000))
+    line = f'${body}*{c:02X}\r\n'.encode()
+    out.sendto(line, ('127.0.0.1', 5000))
+    accept_clients()
+    for client in clients[:]:
+        try:
+            client.sendall(line)
+        except OSError:
+            clients.remove(client)
+            client.close()
 
 
 def dm(v, width, pos, neg):
@@ -111,6 +143,7 @@ try:
         # exit so systemd restarts us if the modem crashes or goes quiet
         if time.time() - last > 60:
             raise SystemExit('no position reports for 60 s')
+        accept_clients()
         try:
             typ, msg, t = recv()
         except socket.timeout:
