@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stopgap: ModemManager can lose the modem across suspend. Bring it back.
+[ "$1" = post ] || exit 0
+exec systemd-run --no-block --collect /bin/sh -c '
+	sleep 30
+	mmcli -L | grep -q /Modem/ && exit 0
+	systemctl restart ModemManager
+	sleep 30
+	mmcli -L | grep -q /Modem/ && exit 0
+	systemctl restart rmtfs
+	sleep 20
+	systemctl restart ModemManager
+'
