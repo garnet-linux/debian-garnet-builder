@@ -1,0 +1,13 @@
+[Unit]
+Description=Garnet GNSS to gpsd bridge
+Wants=ModemManager.service gpsd.service
+After=ModemManager.service gpsd.service
+
+[Service]
+ExecStart=/usr/local/bin/garnet-gnss
+KillSignal=SIGINT
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,124 @@
+#!/usr/bin/python3
+# GNSS bridge: drives the modem's QMI LOC service over QRTR and sends NMEA
+# to gpsd on udp://127.0.0.1:5000.
+import socket, struct, subprocess, time
+
+LOC_SERVICE = 16
+MASTER_KEY = 0xBAABCDEF  # as sent by Android's location HAL
+
+# The engine does not run while the modem is disabled.
+subprocess.run(['mmcli', '-m', 'any', '-e'], check=True)
+
+s = socket.socket(socket.AF_QIPCRTR, socket.SOCK_DGRAM)
+s.settimeout(5)
+# QRTR_TYPE_NEW_LOOKUP for the LOC service
+s.sendto(struct.pack('<5I', 10, LOC_SERVICE, 0, 0, 0), (s.getsockname()[0], 0xfffffffe))
+while True:
+    cmd, svc, inst, node, port = struct.unpack('<5I', s.recv(64)[:20])
+    if cmd == 4 and svc == LOC_SERVICE:
+        break
+    if cmd == 4 and not svc:
+        raise SystemExit('no LOC service')
+loc, txn = (node, port), 0
+
+
+def tlv(t, v):
+    return struct.pack('<BH', t, len(v)) + v
+
+
+def u32(v):
+    return struct.pack('<I', v)
+
+
+def u64(v):
+    return struct.pack('<Q', v)
+
+
+def send(msg, body):
+    global txn
+    txn += 1
+    s.sendto(struct.pack('<BHHH', 0, txn, msg, len(body)) + body, loc)
+
+
+def recv():
+    d, a = s.recvfrom(8192)
+    if a != loc or len(d) < 7:
+        return None, None, {}
+    typ, _, msg, _ = struct.unpack('<BHHH', d[:7])
+    t, i = {}, 7
+    while i + 3 <= len(d):
+        k, n = struct.unpack('<BH', d[i:i + 3])
+        t[k] = d[i + 3:i + 3 + n]
+        i += 3 + n
+    return typ, msg, t
+
+
+def drain(seconds=1):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            recv()
+        except socket.timeout:
+            pass
+
+
+out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+
+def nmea(body):
+    c = 0
+    for ch in body:
+        c ^= ord(ch)
+    out.sendto(f'${body}*{c:02X}\r\n'.encode(), ('127.0.0.1', 5000))
+
+
+def dm(v, width, pos, neg):
+    d = int(abs(v))
+    return f'{d:0{width}d}{(abs(v) - d) * 60:08.5f},{pos if v >= 0 else neg}'
+
+
+def val(t, k, f):
+    return struct.unpack_from(f, t[k])[0] if k in t else None
+
+
+def report(t):
+    lat, lon = val(t, 0x10, '<d'), val(t, 0x11, '<d')
+    g = time.gmtime(val(t, 0x25, '<Q') / 1000)
+    hms = time.strftime('%H%M%S.00', g)
+    pos = dm(lat, 2, 'N', 'S') + ',' + dm(lon, 3, 'E', 'W')
+    used = t[0x2c][0] if 0x2c in t else 0
+    hdop = struct.unpack_from('<3f', t[0x24])[1] if 0x24 in t else 99
+    alt = val(t, 0x1b, '<f')
+    alt = '' if alt is None else f'{alt:.1f}'
+    knots = (val(t, 0x18, '<f') or 0) * 1.94384
+    nmea(f'GPGGA,{hms},{pos},1,{used:02d},{hdop:.1f},{alt},M,,M,,')
+    nmea(f"GPRMC,{hms},A,{pos},{knots:.2f},,{time.strftime('%d%m%y', g)},,")
+
+
+# register as master client, then clear the engine lock
+send(0xba, tlv(1, u32(MASTER_KEY))); drain()
+send(0x3a, tlv(1, u32(1)) + tlv(0x10, u32(3)) + tlv(0x12, bytes(8))); drain()
+# position reports; TLV 0x11 (client type) is required
+send(0x21, tlv(1, u64(0x05)) + tlv(0x11, u32(1))); drain()
+# inject UTC time
+send(0x38, tlv(1, u64(int(time.time() * 1000))) + tlv(2, u32(500))); drain()
+# start session 1, periodic, 1 s interval
+send(0x22, tlv(1, b'\x01') + tlv(0x10, u32(1)) + tlv(0x12, u32(1)) + tlv(0x13, u32(1000)))
+
+last = time.time()
+try:
+    while True:
+        # exit so systemd restarts us if the modem crashes or goes quiet
+        if time.time() - last > 60:
+            raise SystemExit('no position reports for 60 s')
+        try:
+            typ, msg, t = recv()
+        except socket.timeout:
+            continue
+        if msg != 0x24 or typ != 4:
+            continue
+        last = time.time()
+        if t.get(1) == bytes(4) and {0x10, 0x11, 0x25} <= t.keys():
+            report(t)
+finally:
+    send(0x23, tlv(1, b'\x01'))

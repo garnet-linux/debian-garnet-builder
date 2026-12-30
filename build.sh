@@ -447,6 +447,7 @@ BASE_PKGS=(
     systemd-sysv dbus sudo locales console-setup openssh-server
     network-manager modemmanager mobile-broadband-provider-info tqftpserv qrtr-tools rmtfs protection-domain-mapper
     kmod e2fsprogs cloud-guest-utils systemd-timesyncd kbd hexagonrpcd
+    python3 gpsd gpsd-clients
 )
 
 DESKTOP_APT_OPTS=()
@@ -868,6 +869,7 @@ install_services() {
         garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service
         rmtfs.service NetworkManager.service ssh.service grow-rootfs.service
         console-setup.service garnet-sensors.service
+        gpsd.service garnet-gnss.service
     )
     [[ -n "$DISPLAY_MANAGER" ]] && units+=("$DISPLAY_MANAGER")
     [[ "$DESKTOP" == buffyboard ]] && units+=(buffyboard.service)
