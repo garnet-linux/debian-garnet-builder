@@ -1,0 +1,15 @@
+[Unit]
+Description=ADSP sensors (hexagonrpcd)
+After=local-fs.target systemd-udev-trigger.service
+ConditionPathExists=/usr/share/qcom/sm7435/Xiaomi/garnet/sensors/sns_reg.conf
+
+[Service]
+# hexagonrpcd has to attach within about 25 s of the ADSP booting.
+ExecStartPre=/bin/sh -c 'for i in $(seq 100); do [ -e /dev/fastrpc-adsp ] && [ -e /dev/disk/by-partlabel/persist ] && exit 0; sleep 0.1; done; exit 1'
+# Each phone's own calibration, straight from persist, read-only.
+ExecStartPre=/bin/sh -c 'mkdir -p /run/persist && { mountpoint -q /run/persist || mount -o ro,noload /dev/disk/by-partlabel/persist /run/persist; }'
+ExecStartPre=/bin/sh -c 'd=/usr/share/qcom/sm7435/Xiaomi/garnet/sensors/registry; mkdir -p $d && { mountpoint -q $d || mount --bind /run/persist/sensors/registry/registry $d; }'
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -s -R /usr/share/qcom/sm7435/Xiaomi/garnet
+
+[Install]
+WantedBy=multi-user.target

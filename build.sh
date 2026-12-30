@@ -445,8 +445,8 @@ write_rootfs_file() {
 # ---------------------------------------------------------------------------
 BASE_PKGS=(
     systemd-sysv dbus sudo locales console-setup openssh-server
-    network-manager tqftpserv qrtr-tools rmtfs protection-domain-mapper
-    kmod e2fsprogs cloud-guest-utils systemd-timesyncd kbd
+    network-manager modemmanager mobile-broadband-provider-info tqftpserv qrtr-tools rmtfs protection-domain-mapper
+    kmod e2fsprogs cloud-guest-utils systemd-timesyncd kbd hexagonrpcd
 )
 
 DESKTOP_APT_OPTS=()
@@ -837,6 +837,19 @@ install_overlay() {
         as_root tar -C "$ROOTFS_MNT" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
 }
 
+# libssc (ssccli) is not in trixie: pull only these two packages from forky.
+install_libssc() {
+    write_rootfs_file /etc/apt/sources.list.d/forky.list 0644 "deb http://deb.debian.org/debian forky main
+"
+    write_rootfs_file /etc/apt/preferences.d/forky 0644 "Package: *
+Pin: release n=forky
+Pin-Priority: 100
+"
+    package_installed libssc-bin && return 0
+    in_chroot apt-get update
+    in_chroot apt-get install -y libssc-bin/forky libssc2/forky
+}
+
 # Runs after install_overlay: the units enabled here ship in overlay/.
 install_services() {
     local dm
@@ -854,7 +867,7 @@ install_services() {
     local -a units=(
         garnet-wpss.service tqftpserv.service pd-mapper.service qrtr-ns.service
         rmtfs.service NetworkManager.service ssh.service grow-rootfs.service
-        console-setup.service
+        console-setup.service garnet-sensors.service
     )
     [[ -n "$DISPLAY_MANAGER" ]] && units+=("$DISPLAY_MANAGER")
     [[ "$DESKTOP" == buffyboard ]] && units+=(buffyboard.service)
@@ -1295,6 +1308,7 @@ build_rootfs() {
     if ((BUILD_BUFFYBOARD)); then
         build_and_install_buffyboard
     fi
+    install_libssc
     install_overlay
     # Enable services after the overlay so units shipped in overlay/ exist.
     install_services
@@ -1555,6 +1569,12 @@ stage_deploy_rootfs() {
                 "$stage/etc/systemd/system/buffyboard.service"
             ;;
     esac
+
+    # Push freshly compiled topologies too, otherwise the rootfs keeps the old
+    # <Name>-tplg.bin and a card reload picks that one up.
+    build_topology
+    mkdir -p "$stage/usr/lib/firmware"
+    cp -a "$TOPOLOGY_OUT/." "$stage/usr/lib/firmware/"
 
     local overlay_abs=${overlay:-}
     if [[ -n "$overlay_abs" ]]; then
