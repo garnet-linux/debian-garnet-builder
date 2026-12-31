@@ -1707,6 +1707,10 @@ build_kernel() {
     info "Configuring kernel in $KERNEL_OUT: ${cfg_arr[*]}"
     (cd "$ksrc" && env "${env_arr[@]}" make O="$KERNEL_OUT" "${cfg_arr[@]}")
 
+    # kconfig silently drops binder if the Rust toolchain is unusable.
+    grep -q '^CONFIG_ANDROID_BINDER_IPC_RUST=[ym]' "$KERNEL_OUT/.config" ||
+        die "binder got disabled: install rustc, rust-src and bindgen, then check 'make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- rustavailable' in $ksrc"
+
     info "Building kernel: ${targets_arr[*]}"
     (cd "$ksrc" && env "${env_arr[@]}" make O="$KERNEL_OUT" -j"$jobs" "${targets_arr[@]}")
 
