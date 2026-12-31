@@ -1,4 +1,2 @@
 build/
 *.img
-# vendor sensor files, copied in locally
-overlay/usr/share/qcom/

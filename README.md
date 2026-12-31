@@ -60,7 +60,7 @@ debian-garnet-builder/
 ├── files/                    # boot entry, topology source, desktop/session configs
 ├── initramfs/                # recovery initramfs source tree
 ├── initramfs-overlay/        # files copied on top of the staged initramfs (ADSP firmware)
-├── overlay/                  # rootfs overlay (units, scripts, display setup, UCM)
+├── overlay/                  # rootfs overlay (units, scripts, display setup, sensor configs, UCM)
 ├── audioreach-topology/      # AudioReach topology building blocks (submodule)
 ├── buffybox/                 # buffyboard source (submodule)
 ├── linux/                    # Linux kernel submodule
