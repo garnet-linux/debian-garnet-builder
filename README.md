@@ -339,15 +339,3 @@ inspect the image: `sudo mount -o loop build/esp.img build/esp`.
 
 `./build.sh deploy user@host` updates `\linux\` on the FAT partition that has
 `XimisBL/entries.ini`, plus kernel modules and rootfs files, over SSH.
-
-### CPU/GPU performance profile
-
-`files/garnet-performance` is installed as `garnet-performance.service`
-(generic, not tied to any specific application). At boot it switches all CPU
-cpufreq policies to the `performance` governor, raises each GPU devfreq
-device's `min_freq` to its `max_freq`, and selects the `none` I/O scheduler on
-non-rotational block devices (UFS/eMMC/NVMe), keeping CPU, GPU and storage
-latency low for consistent game and desktop performance. This increases idle
-power use and heat; disable or stop the service if battery life is preferred
-over maximum performance. The incremental `deploy` command enables and
-restarts it.
