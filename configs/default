@@ -4,8 +4,8 @@
 # Kernel source tree and kbuild output settings.
 kernel_src=linux
 
-# garnet-display-panel.config is required after defconfig.
-configs="defconfig garnet-display-panel.config"
+# Kernel configuration file(s); the garnet support is part of defconfig.
+configs="defconfig"
 
 # Top-level output directory (relative to the project directory, or absolute).
 # Everything produced by build.sh goes under this directory.
@@ -29,6 +29,11 @@ busybox_link=https://github.com/shutingrz/busybox-static-binaries-fat/raw/refs/h
 # or absolute).
 initramfs_overlay=initramfs-overlay
 
+# Kernel modules copied into the initramfs (module names, space-separated).
+# Dependencies from each module's .modinfo are included automatically and
+# init loads them in dependency order before touching the root filesystem.
+initrd-modules="libcomposite usb_f_rndis gcc-sm7435 clk-rpmh pinctrl-sm7435 qnoc-sm7435 ufs-qcom phy-qcom-qmp-ufs dispcc-sm7435 gpucc-sm7435 msm panel-novatek-nt37706 backlight gpi spi-geni-qcom i2c-qcom-geni focaltech_ft3683g goodix_berlin_spi qcom-pon uinput dwc3-qcom phy-qcom-snps-femto-v2 roles typec typec_ucsi ucsi_glink pmic_glink pmic_glink_altmode qcom_pd_mapper qcom_q6v5_pas qcom_sysmon"
+
 # Rootfs image settings.
 # auto = use a 16G ext4 image while building, shrink it
 # to contents + 512M afterwards, and expand to the full USB/UFS size on first
@@ -44,9 +49,9 @@ rootfs_locales="en_US.UTF-8"
 rootfs_lang=en_US.UTF-8
 
 # Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile,
-# xfce, lxqt, cinnamon, sway, hyprland (or hypr), buffyboard (no desktop:
-# console + on-screen keyboard, compiled from source) or none (no desktop, no
-# keyboard).
+# xfce, lxqt, cinnamon, sway, hyprland (or hypr), or none (console only).
+# For console + on-screen keyboard, use desktop=none and add
+# initrd.buffyboard=true initrd.set-scaled-font=true to cmdline below.
 desktop=plasma-mobile
 
 # Bundle buffyboard into the recovery initramfs (yes/no). It is compiled
@@ -55,7 +60,7 @@ desktop=plasma-mobile
 buffyboard_initrd=yes
 
 # buffyboard source: the buffybox git submodule (cross-compiled for
-# desktop=buffyboard or buffyboard_initrd=yes).
+# buffyboard_initrd=yes).
 buffybox_src=buffybox
 
 # AudioReach topology building blocks (git submodule) used to compile

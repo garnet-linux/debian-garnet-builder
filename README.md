@@ -12,6 +12,9 @@ The Debian image includes:
   softpipe only as an explicit software fallback
 - Garnet firmware extracted into `/lib/firmware`
 - WPSS startup script and `garnet-wpss.service` (plus QRTR/WPSS helper services)
+- Garnet/SM7435 kernel configuration in the arm64 `defconfig` (loadable modules
+  for display, touch, UFS, USB gadget and Waydroid: Binder, namespaces, cgroups,
+  overlayfs and nftables/iptables NAT)
 - NetworkManager, OpenSSH, and desktop network/audio integration
 - Rootfs overlay support (`overlay=`) applied on top of everything
 - Additional package list support (`additional_pkgs=`)
@@ -112,7 +115,7 @@ The configuration parameters are:
 | Parameter | Meaning |
 | --- | --- |
 | `kernel_src=linux` | Path to the Linux kernel source tree (relative or absolute) |
-| `configs="defconfig garnet-display-panel.config"` | Kconfig targets merged in order. `garnet-display-panel.config` is required after `defconfig`. |
+| `configs="defconfig"` | Kconfig targets merged in order. The arm64 `defconfig` includes the SM7435/garnet platform and Waydroid/Binder options (drivers as modules where supported). |
 | `output=build` | Output directory. Everything the builder produces goes here (relative to the project or absolute). |
 | `envs="ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-"` | Environment passed to `make` for kernel builds. |
 | `kernel_targets="Image dtbs modules"` | Kernel targets built after configuration. |
@@ -120,9 +123,10 @@ The configuration parameters are:
 | `jobs=$(nproc)` | Parallel build jobs. |
 | `busybox_link=...` | Busybox binary for the recovery initramfs (cached as `<output>/busybox` and installed as `bin/busybox`). |
 | `initramfs_overlay=initramfs-overlay` | Directory copied on top of the staged recovery initramfs (contains the ADSP firmware files). |
+| `initrd-modules="..."` | Kernel module names copied into the initramfs under `/lib/modules/<kernelrelease>`. Dependencies from each module's `.modinfo` are included automatically and loaded in dependency order by the initrd before mounting the root filesystem. Defaults include the USB gadget/RNDIS, UFS, display panel, touch, and Type-C modules needed for recovery and early boot. |
 | `rootfs_size=auto` | `auto` uses a 16G rootfs partition during the build, shrinks it to contents + 512 MiB afterwards, and the first-boot service expands it to fill the USB/UFS device. A fixed size like `12G` overrides the build-time size only. |
 | `rootfs_label=rootfs` | ext4 label for a newly created rootfs image (also used by `root=LABEL=rootfs`). |
-| `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, `plasma-mobile`, `xfce`, `lxqt`, `cinnamon`, `sway`, `hyprland`/`hypr`, `buffyboard` (console + on-screen keyboard), or `none`. KDE and GNOME use SDDM and GDM; Xfce, LXQt, Cinnamon, Sway, and Hyprland use LightDM; Phosh and Plasma Mobile use greetd. Most desktops are rotated to landscape with the camera notch on the left; X11 display rotation and touch mapping are handled by `overlay/usr/bin/garnet-display-setup` (also used by SDDM Xsetup). LightDM auto-starts Onboard in the greeter. Hyprland is installed from `trixie-backports` on Debian trixie. |
+| `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, `plasma-mobile`, `xfce`, `lxqt`, `cinnamon`, `sway`, `hyprland`/`hypr`, or `none` (console only; add `initrd.buffyboard=true initrd.set-scaled-font=true` to `cmdline=` for an on-screen keyboard and scaled console font). KDE and GNOME use SDDM and GDM; Xfce, LXQt, Cinnamon, Sway, and Hyprland use LightDM; Phosh and Plasma Mobile use greetd. Most desktops are rotated to landscape with the camera notch on the left; X11 display rotation and touch mapping are handled by `overlay/usr/bin/garnet-display-setup` (also used by SDDM Xsetup). LightDM auto-starts Onboard in the greeter. Hyprland is installed from `trixie-backports` on Debian trixie. |
 | `rootfs_release=trixie` | Debian release for debootstrap. |
 | `rootfs_mirror=http://deb.debian.org/debian` | Debian mirror for debootstrap. |
 | `rootfs_user=user`, `rootfs_password=1234` | User created in a fresh rootfs; groups: `sudo audio video render input plugdev netdev bluetooth dialout`. |
@@ -130,7 +134,7 @@ The configuration parameters are:
 | `mesa_src=mesa` | Mesa source tree (relative to project or absolute). |
 | `overlay=overlay` | Rootfs overlay directory (relative or absolute). Its contents are copied onto the rootfs after everything else. |
 | `buffyboard_initrd=yes` | Bundles buffyboard into the recovery initramfs (glibc binary + libs under `/opt/buffyboard`, started via its own loader). Runtime use is opt-in via `initrd.buffyboard=true` on the kernel command line. Needs `uinput` in the kernel. Run `./build.sh rootfs` (or `buffyboard`) before `initrd`. |
-| `buffybox_src=buffybox` | buffybox git submodule (buffyboard source), cross-compiled for `desktop=buffyboard` or `buffyboard_initrd=yes`. |
+| `buffybox_src=buffybox` | buffybox git submodule (buffyboard source), cross-compiled for `buffyboard_initrd=yes`. |
 | `audioreach_src=audioreach-topology` | AudioReach topology submodule used to compile `files/*.m4`. |
 | `additional_pkgs=""` | Extra space-separated packages to install into the rootfs. |
 | `cmdline="..."` | Kernel command line written into the Linux entry of XimisBL's `entries.ini` (replaces the template's `cmdline = @CMDLINE@` line). The default enables normal boot from `PARTLABEL=userdata`; initrd options are listed under [Initrd command line options](#initrd-command-line-options). |
@@ -194,8 +198,6 @@ incrementally. Use `--from-scratch` to recreate it with `debootstrap`.
    binaries are added to the initramfs (the ASoC card binds before the rootfs
    is mounted).
 7. Installs desktop files from `files/`:
-   - Buffyboard: `files/buffyboard.service` as
-     `/etc/systemd/system/buffyboard.service` (only for `desktop=buffyboard`).
    - Phosh: `files/start-phosh.service` as `/etc/greetd/config.toml` with
      `user` replaced by `rootfs_user`.
    - Plasma Mobile: installs `files/plasma-mobile-session` as
@@ -205,8 +207,9 @@ incrementally. Use `--from-scratch` to recreate it with `debootstrap`.
      and the Sway/Hyprland display, touch, and keybind configs.
    - KDE: installs `files/kwinoutputconfig.json` for landscape output.
    - LightDM desktops: selects the matching LightDM `user-session`.
-8. Installs the built kernel modules from `build/kernel` into
-   `/lib/modules/<kernelrelease>` (`modules_install`) and runs `depmod`.
+8. Stages the built kernel modules from `build/kernel` into
+   `build/kernel-artifacts/<kernelrelease>`, installs them into
+   `/lib/modules/<kernelrelease>` (`modules_install`), and runs `depmod`.
 9. Bootstraps a Mesa build chroot in `build/mesa-builder/` (first run only)
     and configures Mesa with:
 
@@ -234,7 +237,7 @@ incrementally. Use `--from-scratch` to recreate it with `debootstrap`.
     sensors, GNSS, grow-rootfs, X11 display rotation/touch mapping, Onboard
     autostart, and desktop configs), then enables the systemd services
     including the display manager for the selected desktop (`sddm`, `gdm3`,
-    `lightdm`, `greetd`; none for `buffyboard`/`none`). For `buffyboard`,
+    `lightdm`, `greetd`; none for `none`). When `buffyboard_initrd=yes`,
     buffyboard is cross-compiled before this step.
 12. Unmounts the image and runs `e2fsck -f -n` (auto mode also shrinks the image
     to its contents + 512 MiB first).
@@ -257,8 +260,10 @@ The full kbuild tree remains in `build/kernel/`.
 ### Initramfs, U-Boot, and XimisBL files
 
 - `build/initramfs.img` is packed from `initramfs/`, the cached busybox
-  binary downloaded from `busybox_link`, and `initramfs_overlay` copied on top
-  (ADSP firmware under `/lib/firmware/qcom/sm7435/garnet/adsp.*`).
+  binary downloaded from `busybox_link`, `initramfs_overlay` copied on top
+  (ADSP firmware under `/lib/firmware/qcom/sm7435/garnet/adsp.*`), and the
+  modules listed in `initrd-modules` with their dependencies under
+  `/lib/modules/<kernelrelease>` (loaded by `/sbin/init` in dependency order).
 - `build/u-boot.img` is built from `uboot_src` with out-of-tree output in
   `build/u-boot/`:
   `xiaomi_garnet_defconfig qcom-phone.config`, then `make`, then
@@ -285,7 +290,9 @@ The recovery initramfs parses these kernel command line options:
 | `initrd.set-scaled-font=true` | Load the scaled console font (`Uni2-Terminus28x14`) in the initrd. Disabled by default; add it to `cmdline=` to enable. |
 
 The default `cmdline=` in `configs/default` enables normal boot only; the two
-optional initrd features above are left out unless added. Other kernel
+optional initrd features above are left out unless added. For a console system
+with on-screen keyboard, set `desktop=none` and add both to `cmdline=`:
+`initrd.buffyboard=true initrd.set-scaled-font=true`. Other kernel
 arguments (for example `rdinit=`, `console=`, `loglevel=`, `rw`, and
 `initrd=`/`dtb=`) are passed to Linux/EFI or XimisBL rather than handled by
 the initrd script.

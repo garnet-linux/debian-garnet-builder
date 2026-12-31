@@ -38,6 +38,52 @@ mount -t devtmpfs devtmpfs /dev
 
 cd /
 
+# --------------------------------------------------
+# Kernel modules staged in the initramfs
+# --------------------------------------------------
+
+load_initrd_modules() {
+    moddir="/lib/modules/$(cat /proc/sys/kernel/osrelease 2>/dev/null)"
+    order="$moddir/initrd-modules.order"
+    [ -s "$order" ] || return 0
+
+    echo "initrd: loading kernel modules from $moddir"
+
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+
+        path="$moddir/$rel"
+        if [ ! -f "$path" ]; then
+            echo "initrd: warning: module file missing: $rel"
+            continue
+        fi
+
+        name=${rel##*/}
+        name=${name%%.ko*}
+
+        loaded=0
+        if command -v insmod >/dev/null 2>&1 &&
+            insmod "$path" 2>/dev/null; then
+            loaded=1
+        elif busybox insmod "$path" 2>/dev/null; then
+            loaded=1
+        elif command -v modprobe >/dev/null 2>&1 &&
+            modprobe "$name" 2>/dev/null; then
+            loaded=1
+        elif busybox modprobe "$name" 2>/dev/null; then
+            loaded=1
+        fi
+
+        if [ "$loaded" != 1 ]; then
+            echo "initrd: warning: failed to load $rel"
+        fi
+    done < "$order"
+
+    echo "initrd: kernel modules loaded"
+}
+
+load_initrd_modules
+
 # On-screen keyboard (only present when built with buffyboard_initrd=yes). It
 # is glibc-linked, so run it through its bundled loader. Needs uinput.
 # libinput's path backend requires a udev database entry to consider a device

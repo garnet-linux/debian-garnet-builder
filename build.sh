@@ -23,7 +23,7 @@ Commands:
   all       Build kernel, rootfs, initramfs, u-boot and bootable images [default]
   rootfs    Build/update the rootfs image only (includes Mesa build + install)
   mesa      Rebuild Mesa and install it into the existing rootfs image
-  buffyboard  Rebuild buffyboard (from source) and install it into the rootfs image
+  buffyboard  Rebuild buffyboard (from source) and update the initrd bundle
   kernel    Configure and build the kernel using configs/envs from config
   initrd    Build the recovery initramfs (<output>/initramfs.img)
   uboot     Build u-boot and create <output>/u-boot.img
@@ -80,8 +80,10 @@ if [[ "$CONFIG_FILE" != /* ]]; then
 fi
 [[ -f "$CONFIG_FILE" ]] || die "config file not found: $CONFIG_FILE (run ./setup.sh first to generate it from configs/)"
 
+# The config uses initrd-modules= for readability; execute it as the shell
+# variable initrd_modules. Any other hyphenated options can be mapped here too.
 # shellcheck disable=SC1090
-source "$CONFIG_FILE"
+source <(sed -E 's/^([[:space:]]*)initrd-modules=/\1initrd_modules=/' "$CONFIG_FILE")
 
 # Second pass: commands and overrides.
 set -- "${args[@]}"
@@ -176,9 +178,8 @@ case "${desktop}" in
     cinnamon) DESKTOP=cinnamon ;;
     sway) DESKTOP=sway ;;
     hyprland|hypr) DESKTOP=hyprland ;;
-    buffyboard) DESKTOP=buffyboard ;;
     none) DESKTOP=none ;;
-    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile, xfce, lxqt, cinnamon, sway, hyprland, buffyboard, none)" ;;
+    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile, xfce, lxqt, cinnamon, sway, hyprland, none)" ;;
 esac
 
 case "${buffyboard_initrd:-yes}" in
@@ -186,7 +187,7 @@ case "${buffyboard_initrd:-yes}" in
     *) die "buffyboard_initrd must be 'yes' or 'no' (got '${buffyboard_initrd}')" ;;
 esac
 BUILD_BUFFYBOARD=0
-if [[ "$DESKTOP" == buffyboard || "${buffyboard_initrd:-yes}" == yes ]]; then
+if [[ "${buffyboard_initrd:-yes}" == yes ]]; then
     BUILD_BUFFYBOARD=1
 fi
 
@@ -224,6 +225,7 @@ AUTO_BUILD_SIZE=16G
 LOOP_DEV=
 ROOTFS_PART_DEV=
 MODULES_INSTALLED=0
+KERNEL_RELEASE=
 
 if [[ "$mesa_src" = /* ]]; then
     MESA_SRC_ABS=$mesa_src
@@ -544,13 +546,6 @@ case "$DESKTOP" in
         if [[ "${rootfs_release:-trixie}" == trixie ]]; then
             DESKTOP_APT_OPTS=(-t trixie-backports)
         fi
-        ;;
-    buffyboard)
-        # No desktop environment: console login plus the on-screen keyboard
-        # (buffyboard is compiled from source, see build_and_install_buffyboard).
-        DESKTOP_LABEL="Buffyboard (console + on-screen keyboard)"
-        DISPLAY_MANAGER=
-        DESKTOP_PKGS=()
         ;;
     none)
         DESKTOP_LABEL="none"
@@ -879,11 +874,6 @@ First Use=false
             ;;
         cinnamon)
             ;;
-        buffyboard)
-            info "Installing buffyboard service"
-            as_root install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
-                "$ROOTFS_MNT/etc/systemd/system/buffyboard.service"
-            ;;
     esac
 
     case "$DESKTOP" in
@@ -934,8 +924,7 @@ install_services() {
             in_chroot systemctl disable "$dm" >/dev/null 2>&1 || true
         fi
     done
-    if [[ "$DESKTOP" != buffyboard ]] &&
-       in_chroot systemctl is-enabled buffyboard.service >/dev/null 2>&1; then
+    if in_chroot systemctl is-enabled buffyboard.service >/dev/null 2>&1; then
         in_chroot systemctl disable buffyboard.service >/dev/null 2>&1 || true
     fi
 
@@ -946,7 +935,6 @@ install_services() {
         gpsd.service garnet-gnss.service
     )
     [[ -n "$DISPLAY_MANAGER" ]] && units+=("$DISPLAY_MANAGER")
-    [[ "$DESKTOP" == buffyboard ]] && units+=(buffyboard.service)
     in_chroot systemctl enable "${units[@]}"
     if [[ -n "$DISPLAY_MANAGER" ]]; then
         in_chroot systemctl set-default graphical.target
@@ -955,17 +943,8 @@ install_services() {
     fi
 }
 
-install_kernel_modules() {
-    if ((MODULES_INSTALLED)); then
-        info "Kernel modules already installed during this build; skipping duplicate install"
-        return 0
-    fi
-
-    if [[ ! -f "$KERNEL_OUT/modules.order" && ! -f "$KERNEL_OUT/modules.builtin" ]]; then
-        info "Kernel modules not built in $KERNEL_OUT; skipping kernel module install"
-        return 0
-    fi
-
+stage_kernel_modules() {
+    local force=${1:-}
     local ksrc=$kernel_src
     if [[ "$ksrc" != /* ]]; then
         ksrc="$PROJECT_DIR/$ksrc"
@@ -982,6 +961,12 @@ install_kernel_modules() {
         krel=$(cd "$ksrc" && env "${env_arr[@]}" make O="$KERNEL_OUT" -s kernelrelease)
     fi
     [[ -n "$krel" ]] || die "could not determine kernel release"
+    KERNEL_RELEASE=$krel
+
+    if [[ "$force" != force && -d "$KERNEL_ARTIFACTS/$krel" ]]; then
+        info "Using staged kernel modules in $KERNEL_ARTIFACTS/$krel"
+        return 0
+    fi
 
     info "Staging kernel modules for $krel"
     rm -rf "$MODULE_STAGE_DIR"
@@ -1000,13 +985,30 @@ install_kernel_modules() {
     mkdir -p "$KERNEL_ARTIFACTS"
     rm -rf "$KERNEL_ARTIFACTS/$krel"
     cp -a "$staged_modules" "$KERNEL_ARTIFACTS/$krel"
+    rm -rf "$MODULE_STAGE_DIR"
+}
+
+install_kernel_modules() {
+    if ((MODULES_INSTALLED)); then
+        info "Kernel modules already installed during this build; skipping duplicate install"
+        return 0
+    fi
+
+    if [[ ! -f "$KERNEL_OUT/modules.order" && ! -f "$KERNEL_OUT/modules.builtin" ]]; then
+        info "Kernel modules not built in $KERNEL_OUT; skipping kernel module install"
+        return 0
+    fi
+
+    stage_kernel_modules
+    local krel=$KERNEL_RELEASE
+    local modules_src="$KERNEL_ARTIFACTS/$krel"
+    [[ -d "$modules_src" ]] || die "staged kernel modules not found: $modules_src"
 
     info "Installing kernel modules for $krel into rootfs"
     as_root rm -rf "$ROOTFS_MNT/lib/modules/$krel"
     as_root mkdir -p "$ROOTFS_MNT/lib/modules"
-    as_root cp -a "$staged_modules" "$ROOTFS_MNT/lib/modules/"
+    as_root cp -a "$modules_src" "$ROOTFS_MNT/lib/modules/"
     in_chroot depmod -a "$krel"
-    rm -rf "$MODULE_STAGE_DIR"
 
     MODULES_INSTALLED=1
 }
@@ -1198,7 +1200,7 @@ build_and_install_mesa() {
 }
 
 # ---------------------------------------------------------------------------
-# Buffyboard (on-screen keyboard for the console), compiled from source
+# Buffyboard (on-screen keyboard for the initramfs), compiled from source
 # ---------------------------------------------------------------------------
 # Copy the binary plus every shared library it needs (incl. the glibc loader)
 # into <output>/buffyboard-initrd/opt/buffyboard. The musl initramfs runs it
@@ -1233,7 +1235,7 @@ bundle_buffyboard_initrd() {
     info "Bundled buffyboard for the initramfs in $BUFFYBOARD_INITRD_DIR"
 }
 
-build_and_install_buffyboard() {
+build_buffyboard_initrd() {
     local c
     for c in git meson ninja aarch64-linux-gnu-gcc aarch64-linux-gnu-readelf; do
         need_cmd "$c"
@@ -1257,11 +1259,7 @@ build_and_install_buffyboard() {
     local bin="$BUFFYBOARD_BUILD_DIR/buffyboard/buffyboard"
     [[ -x "$bin" ]] || die "buffyboard binary not produced: $bin"
 
-    info "Installing buffyboard into rootfs"
-    as_root install -D -m 0755 "$bin" "$ROOTFS_MNT/usr/bin/buffyboard"
-    if [[ "${buffyboard_initrd:-yes}" == yes ]]; then
-        bundle_buffyboard_initrd "$bin"
-    fi
+    bundle_buffyboard_initrd "$bin"
 }
 
 build_buffyboard_only() {
@@ -1270,7 +1268,7 @@ build_buffyboard_only() {
     mkdir -p "$OUT_DIR" "$TMP_DIR"
     mount_rootfs
     setup_chroot_mounts
-    build_and_install_buffyboard
+    build_buffyboard_initrd
     as_root sync
     cleanup_rootfs_mounts
     as_root e2fsck -f -n "$ROOTFS_PART_DEV"
@@ -1382,7 +1380,7 @@ build_rootfs() {
     install_kernel_modules
     build_and_install_mesa
     if ((BUILD_BUFFYBOARD)); then
-        build_and_install_buffyboard
+        build_buffyboard_initrd
     fi
     install_libssc
     install_overlay
@@ -1483,6 +1481,43 @@ build_initramfs() {
             die "buffyboard_initrd=yes but no bundle in $BUFFYBOARD_INITRD_DIR (run ./build.sh rootfs or ./build.sh buffyboard first)"
         info "Adding buffyboard to the initramfs"
         cp -a "$BUFFYBOARD_INITRD_DIR/." "$STAGE_DIR/"
+    fi
+
+    if [[ -n "${initrd_modules:-}" ]]; then
+        [[ -f "$PROJECT_DIR/files/stage-initrd-modules.sh" ]] ||
+            die "initrd module staging helper missing: $PROJECT_DIR/files/stage-initrd-modules.sh"
+        local krel=
+        if [[ -f "$KERNEL_OUT/include/config/kernel.release" ]]; then
+            krel=$(cat "$KERNEL_OUT/include/config/kernel.release")
+        fi
+        local module_src=
+        if [[ -n "$krel" && -d "$KERNEL_ARTIFACTS/$krel" ]]; then
+            module_src="$KERNEL_ARTIFACTS/$krel"
+        elif [[ -d "$KERNEL_ARTIFACTS" ]]; then
+            local -a module_dirs=()
+            local d
+            for d in "$KERNEL_ARTIFACTS"/*; do
+                if [[ -d "$d" ]]; then
+                    module_dirs+=("$d")
+                fi
+            done
+            if ((${#module_dirs[@]} == 1)); then
+                module_src=${module_dirs[0]}
+                krel=${module_src##*/}
+            fi
+        fi
+        [[ -n "$module_src" ]] ||
+            die "kernel modules not found in $KERNEL_ARTIFACTS for ${krel:-unknown release} (run ./build.sh kernel or rootfs first)"
+
+        local -a initrd_module_names=()
+        read -r -a initrd_module_names <<<"$initrd_modules"
+        info "Staging initrd kernel modules for $krel"
+        mkdir -p "$STAGE_DIR/lib/modules/$krel"
+        local module_count
+        module_count=$(sh "$PROJECT_DIR/files/stage-initrd-modules.sh" \
+            "$module_src" "$STAGE_DIR/lib/modules/$krel" \
+            "${initrd_module_names[@]}")
+        info "Included $module_count kernel modules in the initramfs"
     fi
 
     mkdir -p "$OUT_DIR"
@@ -1662,10 +1697,6 @@ stage_deploy_rootfs() {
                 "$stage/usr/share/wayland-sessions/hyprland.desktop"
             install -D -m 0644 "$PROJECT_DIR/files/hyprland.conf" \
                 "$stage/home/$rootfs_user/.config/hypr/hyprland.conf"
-            ;;
-        buffyboard)
-            install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
-                "$stage/etc/systemd/system/buffyboard.service"
             ;;
     esac
 
@@ -1886,6 +1917,10 @@ build_kernel() {
             "$KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb"
     fi
     info "Kernel artifacts in $KERNEL_ARTIFACTS"
+
+    if [[ -f "$KERNEL_OUT/modules.order" || -f "$KERNEL_OUT/modules.builtin" ]]; then
+        stage_kernel_modules force
+    fi
 
     if [[ -f "$DISK_IMG" ]]; then
         info "Installing kernel modules into existing rootfs partition"
