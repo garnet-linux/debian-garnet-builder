@@ -154,64 +154,99 @@ def gsv(d):
             nmea(f'{talker}GSV,{total},{n + 1},{len(sats):02d},{group}')
 
 
-# XTRA assistance data (predicted orbits) speeds up the first fix. It is
-# downloaded in the background and injected one part at a time.
-xtra_data, parts, part, sent = None, [], 0, 0
+# XTRA assistance data (predicted orbits) speeds up the first fix. The modem
+# takes it only before reports are subscribed and the session is started.
+XTRA_FILE = '/var/cache/garnet-gnss.xtra'
+
+
+def stale():
+    try:
+        return time.time() - os.path.getmtime(XTRA_FILE) > 24 * 3600
+    except OSError:
+        return True
 
 
 def download():
-    global xtra_data
-    while True:
-        try:
-            with urllib.request.urlopen(XTRA_URL, timeout=30) as r:
-                xtra_data = r.read()
-            time.sleep(24 * 3600)
-        except OSError:
-            time.sleep(60)  # no network yet
+    try:
+        with urllib.request.urlopen(XTRA_URL, timeout=10) as r:
+            data = r.read()
+        with open(XTRA_FILE, 'wb') as f:
+            f.write(data)
+        return True
+    except OSError:
+        return False  # no network
 
 
-def send_part():
-    global sent
-    p = parts[part]
-    sent = time.time()
-    send(0xa7, tlv(1, u32(sum(map(len, parts)))) + tlv(2, struct.pack('<H', len(parts)))
-         + tlv(3, struct.pack('<H', part + 1)) + tlv(4, struct.pack('<H', len(p)) + p))
+def inject():
+    try:
+        with open(XTRA_FILE, 'rb') as f:
+            data = f.read()
+    except OSError:
+        return
+    send(0x38, tlv(1, u64(int(time.time() * 1000))) + tlv(2, u32(500))); drain()
+    parts = [data[i:i + 1024] for i in range(0, len(data), 1024)]
+    for n, p in enumerate(parts, 1):
+        send(0xa7, tlv(1, u32(len(data))) + tlv(2, struct.pack('<H', len(parts)))
+             + tlv(3, struct.pack('<H', n)) + tlv(4, struct.pack('<H', len(p)) + p))
+        end = time.time() + 5
+        while True:
+            if time.time() > end:
+                print('XTRA timed out at part', n, flush=True)
+                return
+            try:
+                typ, msg, t = recv()
+            except socket.timeout:
+                continue
+            if msg != 0xa7:
+                continue
+            if typ == 2 and t[2][:2] != bytes(2):
+                print('XTRA refused at part', n, t[2].hex(), flush=True)
+                return
+            if typ == 4:
+                if t.get(1) != bytes(4):
+                    print('XTRA rejected at part', n, flush=True)
+                    return
+                break
+    print('XTRA injected', flush=True)
 
 
-def xtra(typ=None, msg=None, t=None):
-    global xtra_data, parts, part
-    if xtra_data:
-        parts = [xtra_data[i:i + 1024] for i in range(0, len(xtra_data), 1024)]
-        xtra_data, part = None, 0
-        send(0x38, tlv(1, u64(int(time.time() * 1000))) + tlv(2, u32(500)))
-        send_part()
-    elif parts and msg == 0xa7 and typ == 4:
-        if t.get(1) != bytes(4):
-            print('XTRA rejected at part', part + 1, flush=True)
-            parts = []
-            return
-        part += 1
-        if part == len(parts):
-            print('XTRA injected', flush=True)
-            parts = []
-        else:
-            send_part()
-    elif parts and time.time() - sent > 10:
-        print('XTRA timed out', flush=True)
-        parts = []
+# Started without current data: wait for the network, then exit so that
+# systemd restarts the bridge and the new file is injected.
+fetched = threading.Event()
+
+
+def refresh():
+    while stale() and not download():
+        time.sleep(60)
+    while not stale():
+        time.sleep(600)
+    while not download():
+        time.sleep(60)
+    fetched.set()
+
+
+def start():
+    # session 1, periodic, 1 s interval
+    send(0x22, tlv(1, b'\x01') + tlv(0x10, u32(1)) + tlv(0x12, u32(1)) + tlv(0x13, u32(1000)))
+
+
+def stop():
+    send(0x23, tlv(1, b'\x01'))
 
 
 # register as master client, then clear the engine lock
 send(0xba, tlv(1, u32(MASTER_KEY))); drain()
 send(0x3a, tlv(1, u32(1)) + tlv(0x10, u32(3)) + tlv(0x12, bytes(8))); drain()
+if stale():
+    download()
+inject()
 # position and satellite reports; TLV 0x11 (client type) is required
 send(0x21, tlv(1, u64(0x07)) + tlv(0x11, u32(1))); drain()
 # inject UTC time
 send(0x38, tlv(1, u64(int(time.time() * 1000))) + tlv(2, u32(500))); drain()
-# start session 1, periodic, 1 s interval
-send(0x22, tlv(1, b'\x01') + tlv(0x10, u32(1)) + tlv(0x12, u32(1)) + tlv(0x13, u32(1000)))
+start()
 
-threading.Thread(target=download, daemon=True).start()
+threading.Thread(target=refresh, daemon=True).start()
 
 last = time.time()
 try:
@@ -220,12 +255,12 @@ try:
         if time.time() - last > 60:
             raise SystemExit('no position reports for 60 s')
         accept_clients()
-        xtra()
+        if fetched.is_set():
+            raise SystemExit('new XTRA data, restarting to inject it')
         try:
             typ, msg, t = recv()
         except socket.timeout:
             continue
-        xtra(typ, msg, t)
         if msg == 0x25 and typ == 4 and 0x11 in t:
             gsv(t[0x11])
         if msg != 0x24 or typ != 4:
@@ -234,4 +269,4 @@ try:
         if t.get(1) == bytes(4) and {0x10, 0x11, 0x25} <= t.keys():
             report(t)
 finally:
-    send(0x23, tlv(1, b'\x01'))
+    stop()
