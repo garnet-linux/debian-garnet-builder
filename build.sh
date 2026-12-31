@@ -181,12 +181,12 @@ case "${desktop}" in
     *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile, xfce, lxqt, cinnamon, sway, hyprland, buffyboard, none)" ;;
 esac
 
-case "${buffyboard_initrd:-no}" in
+case "${buffyboard_initrd:-yes}" in
     yes|no) ;;
     *) die "buffyboard_initrd must be 'yes' or 'no' (got '${buffyboard_initrd}')" ;;
 esac
 BUILD_BUFFYBOARD=0
-if [[ "$DESKTOP" == buffyboard || "${buffyboard_initrd:-no}" == yes ]]; then
+if [[ "$DESKTOP" == buffyboard || "${buffyboard_initrd:-yes}" == yes ]]; then
     BUILD_BUFFYBOARD=1
 fi
 
@@ -1259,7 +1259,7 @@ build_and_install_buffyboard() {
 
     info "Installing buffyboard into rootfs"
     as_root install -D -m 0755 "$bin" "$ROOTFS_MNT/usr/bin/buffyboard"
-    if [[ "${buffyboard_initrd:-no}" == yes ]]; then
+    if [[ "${buffyboard_initrd:-yes}" == yes ]]; then
         bundle_buffyboard_initrd "$bin"
     fi
 }
@@ -1478,7 +1478,7 @@ build_initramfs() {
     mkdir -p "$STAGE_DIR/lib/firmware"
     cp -a "$TOPOLOGY_OUT/." "$STAGE_DIR/lib/firmware/"
 
-    if [[ "${buffyboard_initrd:-no}" == yes ]]; then
+    if [[ "${buffyboard_initrd:-yes}" == yes ]]; then
         [[ -x "$BUFFYBOARD_INITRD_DIR/opt/buffyboard/buffyboard" ]] ||
             die "buffyboard_initrd=yes but no bundle in $BUFFYBOARD_INITRD_DIR (run ./build.sh rootfs or ./build.sh buffyboard first)"
         info "Adding buffyboard to the initramfs"

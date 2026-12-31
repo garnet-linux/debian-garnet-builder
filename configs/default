@@ -49,9 +49,10 @@ rootfs_lang=en_US.UTF-8
 # keyboard).
 desktop=plasma-mobile
 
-# Also run buffyboard in the recovery initramfs (no/yes). It is compiled during
-# the rootfs build, so run ./build.sh rootfs (or buffyboard) before initrd.
-buffyboard_initrd=no
+# Bundle buffyboard into the recovery initramfs (yes/no). It is compiled
+# during the rootfs build, so run ./build.sh rootfs (or buffyboard) before
+# initrd.
+buffyboard_initrd=yes
 
 # buffyboard source: the buffybox git submodule (cross-compiled for
 # desktop=buffyboard or buffyboard_initrd=yes).

@@ -129,7 +129,7 @@ The configuration parameters are:
 | `rootfs_locales="en_US.UTF-8"`, `rootfs_lang=en_US.UTF-8` | Generated locales and default locale. |
 | `mesa_src=mesa` | Mesa source tree (relative to project or absolute). |
 | `overlay=overlay` | Rootfs overlay directory (relative or absolute). Its contents are copied onto the rootfs after everything else. |
-| `buffyboard_initrd=no` | `yes` bundles buffyboard into the recovery initramfs (glibc binary + libs under `/opt/buffyboard`, started via its own loader). Runtime use is opt-in via `initrd.buffyboard=true` on the kernel command line. Needs `uinput` in the kernel. Run `./build.sh rootfs` (or `buffyboard`) before `initrd`. |
+| `buffyboard_initrd=yes` | Bundles buffyboard into the recovery initramfs (glibc binary + libs under `/opt/buffyboard`, started via its own loader). Runtime use is opt-in via `initrd.buffyboard=true` on the kernel command line. Needs `uinput` in the kernel. Run `./build.sh rootfs` (or `buffyboard`) before `initrd`. |
 | `buffybox_src=buffybox` | buffybox git submodule (buffyboard source), cross-compiled for `desktop=buffyboard` or `buffyboard_initrd=yes`. |
 | `audioreach_src=audioreach-topology` | AudioReach topology submodule used to compile `files/*.m4`. |
 | `additional_pkgs=""` | Extra space-separated packages to install into the rootfs. |
