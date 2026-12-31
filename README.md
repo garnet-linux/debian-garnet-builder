@@ -53,6 +53,7 @@ XimisBL entry.
 | Suspend | Partial | Deep sleep; reliability not fully verified |
 | Proximity sensor | Broken | Ultrasonic on this phone; no working driver or userspace replacement yet |
 | Cameras | Broken | |
+| Headphone Jack | Broken | |
 | Fingerprint | Broken | |
 
 ## Directory layout
