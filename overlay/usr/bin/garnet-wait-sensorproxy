@@ -1,0 +1,18 @@
+#!/bin/sh
+# Wait until iio-sensor-proxy has finished enumerating the SSC accelerometer.
+set -u
+
+command -v busctl >/dev/null 2>&1 || exit 0
+
+i=0
+while [ "$i" -lt 200 ]; do
+    if [ "$(busctl --system get-property net.hadess.SensorProxy \
+        /net/hadess/SensorProxy net.hadess.SensorProxy \
+        HasAccelerometer 2>/dev/null)" = "b true" ]; then
+        exit 0
+    fi
+    i=$((i + 1))
+    sleep 0.1
+done
+
+exit 0

@@ -1,5 +1,5 @@
 # Builder configuration for the Redmi Note 13 Pro 5G (garnet / SM7435)
-# Debian trixie arm64 rootfs + kernel builder.
+# Debian forky arm64 rootfs + kernel builder.
 
 # Kernel source tree and kbuild output settings.
 kernel_src=linux
@@ -41,7 +41,7 @@ initrd-modules="libcomposite usb_f_rndis gcc-sm7435 clk-rpmh pinctrl-sm7435 qnoc
 # first-boot expansion still runs).
 rootfs_size=auto
 rootfs_label=rootfs
-rootfs_release=trixie
+rootfs_release=forky
 rootfs_mirror=http://deb.debian.org/debian
 rootfs_user=user
 rootfs_password=1234
@@ -68,7 +68,6 @@ buffybox_src=buffybox
 audioreach_src=audioreach-topology
 
 # Mesa source directory (relative to this directory, or absolute).
-mesa_src=mesa
 
 # Rootfs overlay directory (relative to project or absolute); copied on top
 # of everything else in the rootfs.

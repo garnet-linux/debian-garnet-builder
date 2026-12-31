@@ -1,16 +1,18 @@
 # Debian for Redmi Note 13 Pro 5G (garnet)
 
-Debian trixie arm64 and custom Linux kernel image for the Xiaomi Redmi Note
+Debian forky arm64 and custom Linux kernel image for the Xiaomi Redmi Note
 13 Pro 5G (`garnet`, Qualcomm SM7435 / Adreno 710).
 
 The Debian image includes:
 
-- Debian trixie arm64 userland with selectable desktop bundles: KDE Plasma,
+- Debian forky arm64 userland with selectable desktop bundles: KDE Plasma,
   GNOME, Phosh, Plasma Mobile, Xfce, LXQt, Cinnamon, Sway, or Hyprland
 - Upstream Mesa (the `mesa` submodule), built for arm64
 - Freedreno Gallium + Turnip Vulkan for the `msm` DRM/KMS driver, with
   softpipe only as an explicit software fallback
 - Garnet firmware extracted into `/lib/firmware`
+- ADSP sensors via `hexagonrpcd`, libssc and `iio-sensor-proxy` (SSC accelerometer
+  enabled)
 - WPSS startup script and `garnet-wpss.service` (plus QRTR/WPSS helper services)
 - Garnet/SM7435 kernel configuration in the arm64 `defconfig` (loadable modules
   for display, touch, UFS, USB gadget and Waydroid: Binder, namespaces, cgroups,
@@ -42,13 +44,13 @@ XimisBL entry.
 | Speakers | Working | |
 | Flashlight | Working | |
 | Haptics | Working | Constant force only, same as downstream |
-| Sensors | Working | Magnetometer, gyroscope etc.; proximity is listed separately |
+| Sensors | Working | Magnetometer, gyroscope etc.; orientation exposed to desktops through `iio-sensor-proxy` and libssc; proximity is listed separately |
 | Modem: SMS | Working | |
 | Modem: calls | Partial | No call audio |
 | Modem: mobile data / roaming | Untested | |
 | NFC | Untested | |
 | Microphone | Partial | Bottom mic works; top mic is disabled (unreliable) |
-| Suspend | Partial | Deep sleep can wake on its own after a few seconds; `s2idle` stays asleep and works as a workaround |
+| Suspend | Partial | Deep sleep; reliability not fully verified |
 | Proximity sensor | Broken | Ultrasonic on this phone; no working driver or userspace replacement yet |
 | Cameras | Broken | |
 | Fingerprint | Broken | |
@@ -74,7 +76,7 @@ debian-garnet-builder/
 
 ## Host requirements
 
-On Debian trixie, install the cross-build and imaging tooling:
+On Debian forky, install the cross-build and imaging tooling:
 
 ```sh
 sudo apt install debootstrap qemu-user-static binfmt-support \
@@ -126,8 +128,8 @@ The configuration parameters are:
 | `initrd-modules="..."` | Kernel module names copied into the initramfs under `/lib/modules/<kernelrelease>`. Dependencies from each module's `.modinfo` are included automatically and loaded in dependency order by the initrd before mounting the root filesystem. Defaults include the USB gadget/RNDIS, UFS, display panel, touch, and Type-C modules needed for recovery and early boot. |
 | `rootfs_size=auto` | `auto` uses a 16G rootfs partition during the build, shrinks it to contents + 512 MiB afterwards, and the first-boot service expands it to fill the USB/UFS device. A fixed size like `12G` overrides the build-time size only. |
 | `rootfs_label=rootfs` | ext4 label for a newly created rootfs image (also used by `root=LABEL=rootfs`). |
-| `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, `plasma-mobile`, `xfce`, `lxqt`, `cinnamon`, `sway`, `hyprland`/`hypr`, or `none` (console only; add `initrd.buffyboard=true initrd.set-scaled-font=true` to `cmdline=` for an on-screen keyboard and scaled console font). KDE and GNOME use SDDM and GDM; Xfce, LXQt, Cinnamon, Sway, and Hyprland use LightDM; Phosh and Plasma Mobile use greetd. Most desktops are rotated to landscape with the camera notch on the left; X11 display rotation and touch mapping are handled by `overlay/usr/bin/garnet-display-setup` (also used by SDDM Xsetup). LightDM auto-starts Onboard in the greeter. Hyprland is installed from `trixie-backports` on Debian trixie. |
-| `rootfs_release=trixie` | Debian release for debootstrap. |
+| `desktop=plasma-mobile` | Desktop bundle: `kde`/`plasma`, `gnome`, `phosh`, `plasma-mobile`, `xfce`, `lxqt`, `cinnamon`, `sway`, `hyprland`/`hypr`, or `none` (console only; add `initrd.buffyboard=true initrd.set-scaled-font=true` to `cmdline=` for an on-screen keyboard and scaled console font). KDE and GNOME use SDDM and GDM; Xfce, LXQt, Cinnamon, Sway, and Hyprland use LightDM; Phosh and Plasma Mobile use greetd. Most desktops are rotated to landscape with the camera notch on the left; X11 display rotation and touch mapping are handled by `overlay/usr/bin/garnet-display-setup` (also used by SDDM Xsetup). LightDM auto-starts Onboard in the greeter. |
+| `rootfs_release=forky` | Debian release for debootstrap. |
 | `rootfs_mirror=http://deb.debian.org/debian` | Debian mirror for debootstrap. |
 | `rootfs_user=user`, `rootfs_password=1234` | User created in a fresh rootfs; groups: `sudo audio video render input plugdev netdev bluetooth dialout`. |
 | `rootfs_locales="en_US.UTF-8"`, `rootfs_lang=en_US.UTF-8` | Generated locales and default locale. |

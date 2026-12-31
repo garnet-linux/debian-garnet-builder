@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debian trixie arm64 rootfs + kernel builder for Redmi Note 13 Pro 5G (garnet).
+# Debian forky arm64 rootfs + kernel builder for Redmi Note 13 Pro 5G (garnet).
 set -euo pipefail
 umask 022
 
@@ -21,8 +21,7 @@ Usage: ./build.sh [command] [options]
 
 Commands:
   all       Build kernel, rootfs, initramfs, u-boot and bootable images [default]
-  rootfs    Build/update the rootfs image only (includes Mesa build + install)
-  mesa      Rebuild Mesa and install it into the existing rootfs image
+  rootfs    Build/update the rootfs image only
   buffyboard  Rebuild buffyboard (from source) and update the initrd bundle
   kernel    Configure and build the kernel using configs/envs from config
   initrd    Build the recovery initramfs (<output>/initramfs.img)
@@ -41,7 +40,6 @@ Options:
       --jobs N            Override parallel jobs
       --refresh-busybox   Re-download busybox even if it is cached
       --host USER@HOST    Device SSH target for deploy
-      --mesa              With deploy: also push the staged Mesa install
       --rootfs-dir PATH   With deploy: merge an extra rootfs directory tree
   -h, --help              Show this help
 
@@ -60,7 +58,6 @@ FROM_SCRATCH=0
 REFRESH_BUSYBOX=0
 COMMAND=all
 DEPLOY_HOST=
-DEPLOY_MESA=0
 DEPLOY_ROOTFS_DIR=
 DEPLOY_CTL_DIR=
 
@@ -129,16 +126,12 @@ while (($#)); do
             DEPLOY_HOST=$2
             shift 2
             ;;
-        --mesa)
-            DEPLOY_MESA=1
-            shift
-            ;;
         --rootfs-dir)
             [[ $# -ge 2 ]] || die "--rootfs-dir requires a path"
             DEPLOY_ROOTFS_DIR=$2
             shift 2
             ;;
-        all|rootfs|mesa|kernel|buffyboard|ximisbl)
+        all|rootfs|kernel|buffyboard|ximisbl)
             COMMAND=$1
             shift
             ;;
@@ -203,8 +196,6 @@ fi
 TMP_DIR="$OUT_DIR/.tmp"
 ROOTFS_MNT="$OUT_DIR/rootfs_mnt"
 CROSS_DIR="$OUT_DIR/cross-tools"
-MESA_BUILD_DIR="$OUT_DIR/mesa-build"
-MESA_STAGE_DIR="$OUT_DIR/mesa-stage"
 KERNEL_OUT="$OUT_DIR/kernel"
 KERNEL_ARTIFACTS="$OUT_DIR/kernel-artifacts"
 MODULE_STAGE_DIR="$OUT_DIR/.kernel-modules-stage"
@@ -226,12 +217,6 @@ LOOP_DEV=
 ROOTFS_PART_DEV=
 MODULES_INSTALLED=0
 KERNEL_RELEASE=
-
-if [[ "$mesa_src" = /* ]]; then
-    MESA_SRC_ABS=$mesa_src
-else
-    MESA_SRC_ABS="$PROJECT_DIR/$mesa_src"
-fi
 
 buffybox_src=${buffybox_src:-buffybox}
 if [[ "$buffybox_src" = /* ]]; then
@@ -543,9 +528,6 @@ case "$DESKTOP" in
             fonts-font-awesome lightdm lightdm-gtk-greeter onboard onboard-data
             dbus-x11
         )
-        if [[ "${rootfs_release:-trixie}" == trixie ]]; then
-            DESKTOP_APT_OPTS=(-t trixie-backports)
-        fi
         ;;
     none)
         DESKTOP_LABEL="none"
@@ -554,18 +536,13 @@ case "$DESKTOP" in
         ;;
 esac
 
-# Build dependencies of buffyboard (cross-compiled against the rootfs sysroot;
-# libudev-dev comes with MESA_DEPS).
-BUFFYBOARD_DEPS=(libinput-dev libxkbcommon-dev libinih-dev libudev-dev)
+# Build dependencies of buffyboard (cross-compiled against the rootfs sysroot).
+BUFFYBOARD_DEPS=(libc6-dev libdrm-dev libinput-dev libxkbcommon-dev libinih-dev libudev-dev)
 
-MESA_DEPS=(
-    libdrm-dev libudev-dev libwayland-dev wayland-protocols libwayland-egl-backend-dev
-    libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxxf86vm-dev libxshmfence-dev
-    libxcb1-dev libxcb-dri2-0-dev libxcb-dri3-dev libxcb-present-dev libxcb-shm0-dev
-    libxcb-glx0-dev libxcb-xfixes0-dev libxcb-randr0-dev libxcb-sync-dev
-    libxcb-keysyms1-dev libx11-xcb-dev libxkbcommon-dev libglvnd-dev
-    libexpat1-dev zlib1g-dev libzstd-dev libxml2-dev liblzma-dev libelf-dev libffi-dev
-    libvulkan-dev libvulkan1 vulkan-tools libdisplay-info-dev
+# Graphics stack straight from Debian (forky's Mesa supports Adreno 710).
+MESA_PKGS=(
+    libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libgbm1 libgles2
+    mesa-vulkan-drivers libvulkan1 vulkan-tools
 )
 
 configure_base_files() {
@@ -598,11 +575,6 @@ deb-src http://deb.debian.org/debian $suite $components
 "
             ;;
     esac
-
-    if [[ "$DESKTOP" == hyprland && "$suite" == trixie ]]; then
-        sources+="deb http://deb.debian.org/debian trixie-backports $components
-"
-    fi
 
     write_rootfs_file /etc/apt/sources.list 0644 "$sources"
 
@@ -902,17 +874,9 @@ install_overlay() {
         as_root tar -C "$ROOTFS_MNT" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
 }
 
-# libssc (ssccli) is not in trixie: pull only these two packages from forky.
+# libssc (ssccli) and iio-sensor-proxy (with libssc/SSC support).
 install_libssc() {
-    write_rootfs_file /etc/apt/sources.list.d/forky.list 0644 "deb http://deb.debian.org/debian forky main
-"
-    write_rootfs_file /etc/apt/preferences.d/forky 0644 "Package: *
-Pin: release n=forky
-Pin-Priority: 100
-"
-    package_installed libssc-bin && return 0
-    in_chroot apt-get update
-    in_chroot apt-get install -y libssc-bin/forky libssc2/forky
+    ensure_packages "Sensor support" libssc-bin libssc2 iio-sensor-proxy
 }
 
 # Runs after install_overlay: the units enabled here ship in overlay/.
@@ -1014,7 +978,7 @@ install_kernel_modules() {
 }
 
 # ---------------------------------------------------------------------------
-# Mesa cross build
+# Cross tools
 # ---------------------------------------------------------------------------
 write_cross_tools() {
     local sysroot=$ROOTFS_MNT
@@ -1051,7 +1015,6 @@ nm = 'aarch64-linux-gnu-nm'
 strip = 'aarch64-linux-gnu-strip'
 objcopy = 'aarch64-linux-gnu-objcopy'
 pkgconfig = '$CROSS_DIR/aarch64-pkg-config'
-wayland-scanner = '/usr/bin/wayland-scanner'
 exe_wrapper = '$CROSS_DIR/qemu-aarch64'
 
 [properties]
@@ -1063,140 +1026,6 @@ cpu_family = 'aarch64'
 cpu = 'aarch64'
 endian = 'little'
 EOF
-}
-
-# Mesa is cross-compiled inside a trixie chroot of the host's own architecture:
-# the compiler runs natively (no qemu), and it can only see the target release's
-# glibc and libraries, never the host distro's.
-in_builder() {
-    as_root chroot "$OUT_DIR/mesa-builder" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C "$@"
-}
-
-builder_mount() {
-    as_root mkdir -p "$OUT_DIR/mesa-builder$2"
-    as_root mount --bind "$1" "$OUT_DIR/mesa-builder$2"
-    EXTRA_MOUNTS+=("$OUT_DIR/mesa-builder$2")
-}
-
-setup_mesa_builder() {
-    local dir="$OUT_DIR/mesa-builder" d
-    if [[ ! -e "$dir/.bootstrapped" ]]; then
-        info "Bootstrapping the Mesa build chroot (first run only)"
-        as_root rm -rf --one-file-system "$dir"
-        as_root debootstrap --variant=minbase "$rootfs_release" "$dir" "$rootfs_mirror"
-        as_root touch "$dir/.bootstrapped"
-    fi
-    for d in /dev /dev/pts /proc /sys; do
-        builder_mount "$d" "$d"
-    done
-    as_root cp -L /etc/resolv.conf "$dir/etc/resolv.conf"
-
-    local p
-    local -a pkgs=(
-        crossbuild-essential-arm64 meson ninja-build pkgconf bison flex
-        glslang-tools python3-mako python3-yaml python3-packaging
-        libwayland-bin libwayland-dev wayland-protocols
-    )
-    for p in "${MESA_DEPS[@]}"; do
-        [[ "$p" == vulkan-tools || "$p" == wayland-protocols ]] || pkgs+=("$p:arm64")
-    done
-    in_builder dpkg --add-architecture arm64
-    in_builder apt-get update
-    in_builder apt-get install -y --no-install-recommends "${pkgs[@]}"
-
-    # trixie's wayland-scanner predates the "frozen" attribute used by Mesa's
-    # bundled wayland-protocols, so --strict fails there. Drop only that flag.
-    in_builder dpkg-divert --local --rename --add /usr/bin/wayland-scanner
-    as_root tee "$dir/usr/bin/wayland-scanner" >/dev/null <<'EOF'
-#!/bin/bash
-args=()
-for a; do
-    [[ $a == --strict ]] || args+=("$a")
-done
-exec /usr/bin/wayland-scanner.distrib "${args[@]}"
-EOF
-    as_root chmod 755 "$dir/usr/bin/wayland-scanner"
-
-    as_root tee "$dir/etc/aarch64-cross.ini" >/dev/null <<'EOF'
-[binaries]
-c = 'aarch64-linux-gnu-gcc'
-cpp = 'aarch64-linux-gnu-g++'
-ar = 'aarch64-linux-gnu-ar'
-nm = 'aarch64-linux-gnu-nm'
-strip = 'aarch64-linux-gnu-strip'
-pkg-config = 'pkg-config'
-wayland-scanner = '/usr/bin/wayland-scanner'
-
-[properties]
-needs_exe_wrapper = true
-pkg_config_libdir = ['/usr/lib/aarch64-linux-gnu/pkgconfig', '/usr/share/pkgconfig']
-
-[host_machine]
-system = 'linux'
-cpu_family = 'aarch64'
-cpu = 'aarch64'
-endian = 'little'
-EOF
-}
-
-build_and_install_mesa() {
-    [[ -d "$MESA_SRC_ABS" ]] || die "Mesa source not found: $MESA_SRC_ABS"
-    setup_mesa_builder
-
-    local build="$OUT_DIR/mesa-build-cross"
-    mkdir -p "$build" "$MESA_STAGE_DIR"
-    builder_mount "$MESA_SRC_ABS" /mnt/mesa-src
-    builder_mount "$build" /mnt/mesa-build
-    builder_mount "$MESA_STAGE_DIR" /mnt/mesa-stage
-
-    local -a mesa_opts=(
-        --prefix=/usr
-        --libdir=lib/aarch64-linux-gnu
-        -Dplatforms=wayland,x11
-        -Dbuildtype=release
-        -Db_lto=false
-        -Dgallium-drivers=freedreno,softpipe
-        -Dvulkan-drivers=freedreno
-        -Dfreedreno-kmds=msm
-        -Dllvm=disabled
-        -Dglx=dri
-        -Degl=enabled
-        -Dgbm=enabled
-        -Dgles1=disabled
-        -Dgles2=enabled
-        -Dvulkan-layers=
-        -Dvideo-codecs=
-        -Dgallium-rusticl=false
-    )
-
-    if [[ ! -f "$build/build.ninja" ]]; then
-        info "Configuring Mesa"
-        in_builder meson setup /mnt/mesa-build /mnt/mesa-src \
-            --cross-file /etc/aarch64-cross.ini --wrap-mode=nodownload "${mesa_opts[@]}"
-    fi
-
-    info "Compiling Mesa"
-    in_builder ninja -C /mnt/mesa-build -j "$jobs"
-
-    info "Staging Mesa install"
-    as_root find "$MESA_STAGE_DIR" -mindepth 1 -delete
-    in_builder env DESTDIR=/mnt/mesa-stage meson install -C /mnt/mesa-build --no-rebuild
-
-    [[ -f "$MESA_STAGE_DIR/usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0.0.0" ]] ||
-        die "Mesa stage is missing libEGL_mesa.so.0.0.0"
-
-    info "Installing Mesa into rootfs"
-    # Drop Debian's Mesa Gallium blobs and stale video DRI symlinks before
-    # copying our Mesa build in.
-    as_root rm -f "$ROOTFS_MNT"/usr/lib/aarch64-linux-gnu/libgallium-*.so
-    as_root rm -f "$ROOTFS_MNT"/usr/lib/aarch64-linux-gnu/dri/*_drv_video.so
-    tar -C "$MESA_STAGE_DIR/usr" -cf - . |
-        as_root tar -C "$ROOTFS_MNT/usr" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir --keep-directory-symlink
-    in_chroot ldconfig
-    if in_chroot ldd /usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0 2>&1 | grep 'not found'; then
-        die "installed Mesa has unresolved libraries or symbol versions"
-    fi
-    info "Mesa installed into rootfs"
 }
 
 # ---------------------------------------------------------------------------
@@ -1301,7 +1130,6 @@ resolve_fw() {
 build_rootfs() {
     check_chroot_ready
     resolve_fw
-    [[ -d "$MESA_SRC_ABS" ]] || die "Mesa source not found: $MESA_SRC_ABS"
     mkdir -p "$OUT_DIR" "$TMP_DIR"
 
     # --from-scratch also replaces images with the old GPT layout.
@@ -1337,8 +1165,10 @@ build_rootfs() {
     else
         info "Using existing rootfs image $DISK_IMG"
         info "Run with --from-scratch to recreate it with debootstrap"
-        setup_chroot_mounts
     fi
+
+    # Restore pseudo-filesystem mounts after debootstrap's second stage.
+    setup_chroot_mounts
 
     configure_base_files
     ensure_packages "Base system" "${BASE_PKGS[@]}"
@@ -1368,17 +1198,13 @@ build_rootfs() {
         read -r -a extra_pkgs_arr <<<"$additional_pkgs"
         ensure_packages "Additional packages" "${extra_pkgs_arr[@]}"
     fi
-    if [[ "$rootfs_release" == "forky" ]]; then
-        ensure_packages "Forky Mesa Vulkan driver package" mesa-vulkan-drivers
-    fi
+    ensure_packages "Mesa" "${MESA_PKGS[@]}"
     configure_user
     configure_locales
     configure_console_font
-    ensure_packages "Mesa build dependencies" --no-install-recommends "${MESA_DEPS[@]}"
     install_firmware
     install_desktop_files
     install_kernel_modules
-    build_and_install_mesa
     if ((BUILD_BUFFYBOARD)); then
         build_buffyboard_initrd
     fi
@@ -1395,19 +1221,6 @@ build_rootfs() {
     info "Checking rootfs filesystem"
     as_root e2fsck -f -n "$ROOTFS_PART_DEV"
     info "Rootfs ready in $DISK_IMG"
-}
-
-build_mesa_only() {
-    check_chroot_ready
-    [[ -d "$MESA_SRC_ABS" ]] || die "Mesa source not found: $MESA_SRC_ABS"
-    [[ -f "$DISK_IMG" ]] || die "disk image not found: $DISK_IMG (run ./build.sh rootfs first)"
-    mkdir -p "$OUT_DIR" "$TMP_DIR"
-    mount_rootfs
-    setup_chroot_mounts
-    build_and_install_mesa
-    as_root sync
-    cleanup_rootfs_mounts
-    as_root e2fsck -f -n "$ROOTFS_PART_DEV"
 }
 
 # ---------------------------------------------------------------------------
@@ -1638,14 +1451,6 @@ stage_deploy_rootfs() {
     local stage=$1
     mkdir -p "$stage"
 
-    # Mesa is applied before files/overlay in the image build as well.
-    if ((DEPLOY_MESA)); then
-        [[ -d "$MESA_STAGE_DIR" ]] ||
-            die "Mesa stage not found: $MESA_STAGE_DIR (run ./build.sh mesa first)"
-        info "Including staged Mesa install from $MESA_STAGE_DIR"
-        cp -a "$MESA_STAGE_DIR/." "$stage/"
-    fi
-
     if [[ -n "$DEPLOY_ROOTFS_DIR" ]]; then
         local extra=$DEPLOY_ROOTFS_DIR
         [[ "$extra" = /* ]] || extra="$PROJECT_DIR/$extra"
@@ -1653,7 +1458,6 @@ stage_deploy_rootfs() {
         info "Including extra rootfs directory $extra"
         cp -a "$extra/." "$stage/"
     fi
-
 
     case "$DESKTOP" in
         phosh)
@@ -1773,7 +1577,6 @@ umask 022
 archive=$1
 krel=$2
 rootfs_user=$3
-do_ldconfig=$4
 work=$(mktemp -d /tmp/garnet-deploy.XXXXXX)
 boot_mnt=
 remote_dir=$(dirname "$archive")
@@ -1800,7 +1603,7 @@ if [ -d "$work/rootfs" ]; then
     if command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload >/dev/null 2>&1 || true
     fi
-    if [ "$do_ldconfig" = 1 ] && command -v ldconfig >/dev/null 2>&1; then
+    if command -v ldconfig >/dev/null 2>&1; then
         ldconfig
     fi
     echo "deploy: updated rootfs files"
@@ -1855,8 +1658,6 @@ REMOTE_SCRIPT
     }
 
     local remote_dir="/tmp/garnet-deploy-$$"
-    local mesa_flag=0
-    ((DEPLOY_MESA)) && mesa_flag=1
 
     info "Uploading incremental deploy to $DEPLOY_HOST (type the SSH password when asked)"
     remote_ssh "mkdir -p '$remote_dir'" || die "SSH connection to $DEPLOY_HOST failed"
@@ -1870,7 +1671,7 @@ REMOTE_SCRIPT
     fi
 
     info "Applying deploy on $DEPLOY_HOST (type the sudo password when asked)"
-    if ! remote_ssh -t "sudo sh '$remote_dir/deploy.sh' '$remote_dir/deploy.tar' '$krel' '$rootfs_user' '$mesa_flag'"; then
+    if ! remote_ssh -t "sudo sh '$remote_dir/deploy.sh' '$remote_dir/deploy.tar' '$krel' '$rootfs_user'"; then
         remote_ssh "rm -rf '$remote_dir'" 2>/dev/null || true
         die "remote deploy failed"
     fi
@@ -1944,9 +1745,6 @@ case "$COMMAND" in
         ;;
     rootfs)
         build_rootfs
-        ;;
-    mesa)
-        build_mesa_only
         ;;
     buffyboard)
         build_buffyboard_only

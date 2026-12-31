@@ -1,0 +1,16 @@
+#!/bin/sh
+# Wait until the ADSP sensor core responds before starting iio-sensor-proxy.
+set -u
+
+[ -x /usr/bin/ssccli ] || exit 0
+
+i=0
+while [ "$i" -lt 40 ]; do
+    if /usr/bin/ssccli --sensor accelerometer --timeout 1 >/dev/null 2>&1; then
+        exit 0
+    fi
+    i=$((i + 1))
+    sleep 0.5
+done
+
+exit 0
