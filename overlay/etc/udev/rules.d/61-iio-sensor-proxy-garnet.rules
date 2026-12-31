@@ -1,3 +1,5 @@
 # Enable the experimental SSC accelerometer driver for garnet's ADSP sensors.
 # This runs before 80-iio-sensor-proxy.rules, which adds the service tag.
 SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"
+# The SSC accelerometer frame is rotated 180 degrees around the screen normal.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
