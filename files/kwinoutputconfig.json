@@ -10,7 +10,7 @@
                     "refreshRate": 120000
                 },
                 "scale": 2,
-                "transform": "Rotated90"
+                "transform": "Rotated270"
             }
         ]
     },

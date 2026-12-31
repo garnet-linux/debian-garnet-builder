@@ -33,7 +33,7 @@ Commands:
             running device over SSH (incremental test deploy, no full flash)
 
 Options:
-  -c, --config FILE       Use an alternate config file (default: ./config)
+  -c, --config FILE       Use an alternate config file (default: build/config)
       --from-scratch      Recreate the rootfs image from debootstrap
       --kernel-src PATH   Override kernel_src from config
       --fw FILE           Override fw from config
@@ -173,9 +173,12 @@ case "${desktop}" in
     plasma-mobile|plasmamobile|plasma_mobile) DESKTOP=plasma-mobile ;;
     xfce) DESKTOP=xfce ;;
     lxqt) DESKTOP=lxqt ;;
+    cinnamon) DESKTOP=cinnamon ;;
+    sway) DESKTOP=sway ;;
+    hyprland|hypr) DESKTOP=hyprland ;;
     buffyboard) DESKTOP=buffyboard ;;
     none) DESKTOP=none ;;
-    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile, xfce, lxqt, buffyboard, none)" ;;
+    *) die "unsupported desktop '$desktop' in config (choose: kde, gnome, phosh, plasma-mobile, xfce, lxqt, cinnamon, sway, hyprland, buffyboard, none)" ;;
 esac
 
 case "${buffyboard_initrd:-no}" in
@@ -474,7 +477,7 @@ case "$DESKTOP" in
         DISPLAY_MANAGER=greetd.service
         DESKTOP_PKGS=(
             phosh-core phosh-full phosh-mobile-settings phosh-tour
-            greetd xwayland
+            gnome-calls greetd xwayland
         )
         ;;
     plasma-mobile)
@@ -483,6 +486,7 @@ case "$DESKTOP" in
         DESKTOP_PKGS=(
             plasma-mobile plasma-nm plasma-pa plasma-workspace greetd
             kwin-wayland qmlkonsole xwayland dolphin angelfish plasma-discover
+            spacebar plasma-dialer
         )
         # Only block Plasma Welcome and the KWallet manager/PAM integration.
         # kwallet6 itself is a hard dependency of plasma-workspace/plasma-nm.
@@ -506,6 +510,40 @@ case "$DESKTOP" in
             lxqt lightdm lightdm-gtk-greeter onboard onboard-data
             network-manager-gnome xserver-xorg x11-xserver-utils dbus-x11
         )
+        ;;
+    cinnamon)
+        DESKTOP_LABEL="Cinnamon"
+        DISPLAY_MANAGER=lightdm.service
+        DESKTOP_PKGS=(
+            cinnamon cinnamon-core nemo network-manager-gnome
+            lightdm lightdm-gtk-greeter onboard onboard-data
+            xserver-xorg x11-xserver-utils dbus-x11
+        )
+        ;;
+    sway)
+        DESKTOP_LABEL="Sway"
+        DISPLAY_MANAGER=lightdm.service
+        DESKTOP_PKGS=(
+            sway swaybg swayidle swaylock foot fuzzel waybar dunst
+            grim slurp wl-clipboard xdg-desktop-portal-wlr xwayland
+            lxqt-policykit network-manager-gnome pavucontrol wvkbd thunar
+            fonts-font-awesome lightdm lightdm-gtk-greeter onboard onboard-data
+            dbus-x11
+        )
+        ;;
+    hyprland)
+        DESKTOP_LABEL="Hyprland"
+        DISPLAY_MANAGER=lightdm.service
+        DESKTOP_PKGS=(
+            hyprland xdg-desktop-portal-hyprland hypridle hyprlock
+            foot fuzzel waybar dunst grim slurp wl-clipboard xwayland
+            lxqt-policykit network-manager-gnome pavucontrol wvkbd thunar
+            fonts-font-awesome lightdm lightdm-gtk-greeter onboard onboard-data
+            dbus-x11
+        )
+        if [[ "${rootfs_release:-trixie}" == trixie ]]; then
+            DESKTOP_APT_OPTS=(-t trixie-backports)
+        fi
         ;;
     buffyboard)
         # No desktop environment: console login plus the on-screen keyboard
@@ -565,7 +603,12 @@ deb-src http://deb.debian.org/debian $suite $components
 "
             ;;
     esac
-    
+
+    if [[ "$DESKTOP" == hyprland && "$suite" == trixie ]]; then
+        sources+="deb http://deb.debian.org/debian trixie-backports $components
+"
+    fi
+
     write_rootfs_file /etc/apt/sources.list 0644 "$sources"
 
     write_rootfs_file /etc/hostname 0644 "garnet
@@ -815,10 +858,41 @@ First Use=false
                 "$ROOTFS_MNT/home/$rootfs_user/.config/kwinoutputconfig.json"
             in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
             ;;
+        sway)
+            info "Installing Sway LightDM session and configuration"
+            as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wayland-session" \
+                "$ROOTFS_MNT/usr/bin/garnet-wayland-session"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/sway.desktop" \
+                "$ROOTFS_MNT/usr/share/wayland-sessions/sway.desktop"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/sway-config" \
+                "$ROOTFS_MNT/etc/sway/config.d/90-garnet.conf"
+            ;;
+        hyprland)
+            info "Installing Hyprland LightDM session and configuration"
+            as_root install -D -m 0755 "$PROJECT_DIR/files/garnet-wayland-session" \
+                "$ROOTFS_MNT/usr/bin/garnet-wayland-session"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/hyprland.desktop" \
+                "$ROOTFS_MNT/usr/share/wayland-sessions/hyprland.desktop"
+            as_root install -D -m 0644 "$PROJECT_DIR/files/hyprland.conf" \
+                "$ROOTFS_MNT/home/$rootfs_user/.config/hypr/hyprland.conf"
+            in_chroot chown -R "$rootfs_user:$rootfs_user" "/home/$rootfs_user/.config"
+            ;;
+        cinnamon)
+            ;;
         buffyboard)
             info "Installing buffyboard service"
             as_root install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
                 "$ROOTFS_MNT/etc/systemd/system/buffyboard.service"
+            ;;
+    esac
+
+    case "$DESKTOP" in
+        xfce|lxqt|cinnamon|sway|hyprland)
+            info "Setting LightDM default session to $DESKTOP"
+            write_rootfs_file /etc/lightdm/lightdm.conf.d/91-garnet-session.conf 0644 \
+"[Seat:*]
+user-session=$DESKTOP
+"
             ;;
     esac
 }
@@ -1573,9 +1647,34 @@ stage_deploy_rootfs() {
             install -D -m 0644 "$PROJECT_DIR/files/kwinoutputconfig.json" \
                 "$stage/home/$rootfs_user/.config/kwinoutputconfig.json"
             ;;
+        sway)
+            install -D -m 0755 "$PROJECT_DIR/files/garnet-wayland-session" \
+                "$stage/usr/bin/garnet-wayland-session"
+            install -D -m 0644 "$PROJECT_DIR/files/sway.desktop" \
+                "$stage/usr/share/wayland-sessions/sway.desktop"
+            install -D -m 0644 "$PROJECT_DIR/files/sway-config" \
+                "$stage/etc/sway/config.d/90-garnet.conf"
+            ;;
+        hyprland)
+            install -D -m 0755 "$PROJECT_DIR/files/garnet-wayland-session" \
+                "$stage/usr/bin/garnet-wayland-session"
+            install -D -m 0644 "$PROJECT_DIR/files/hyprland.desktop" \
+                "$stage/usr/share/wayland-sessions/hyprland.desktop"
+            install -D -m 0644 "$PROJECT_DIR/files/hyprland.conf" \
+                "$stage/home/$rootfs_user/.config/hypr/hyprland.conf"
+            ;;
         buffyboard)
             install -D -m 0644 "$PROJECT_DIR/files/buffyboard.service" \
                 "$stage/etc/systemd/system/buffyboard.service"
+            ;;
+    esac
+
+    case "$DESKTOP" in
+        xfce|lxqt|cinnamon|sway|hyprland)
+            mkdir -p "$stage/etc/lightdm/lightdm.conf.d"
+            printf '[Seat:*]\nuser-session=%s\n' "$DESKTOP" \
+                >"$stage/etc/lightdm/lightdm.conf.d/91-garnet-session.conf"
+            chmod 0644 "$stage/etc/lightdm/lightdm.conf.d/91-garnet-session.conf"
             ;;
     esac
 

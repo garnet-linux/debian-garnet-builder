@@ -26,4 +26,34 @@ for f in "${files[@]}"; do
   printf '\n' >>build/config
 done
 
-git submodule update --init --recursive
+update_submodules() {
+  # Force HTTP/1.1: some GitLab instances drop long HTTP/2 fetches with
+  # "RPC failed; curl 56 ... unexpected disconnect while reading sideband".
+  git -c http.version=HTTP/1.1 \
+      -c http.lowSpeedLimit=1000 \
+      -c http.lowSpeedTime=60 \
+      submodule update --init --recursive --force --jobs 1
+}
+
+retry_submodules() {
+  local attempt
+  for attempt in 1 2 3; do
+    if update_submodules; then
+      return 0
+    fi
+    if ((attempt < 3)); then
+      echo "Submodule update failed (attempt $attempt/3), retrying..." >&2
+      sleep $((attempt * 2))
+    fi
+  done
+  return 1
+}
+
+if ! retry_submodules; then
+  echo "Submodule update failed; retrying mesa from GitHub mirror..." >&2
+  git config submodule.mesa.url https://github.com/Mesa3D/mesa.git
+  if ! retry_submodules; then
+    echo "Submodule update failed after retries." >&2
+    exit 1
+  fi
+fi

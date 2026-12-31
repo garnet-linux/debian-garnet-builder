@@ -1,0 +1,52 @@
+#!/bin/sh
+# Rotate the garnet panel to landscape for X11 sessions and map touchscreens
+# to the same rotated output, so display and touch stay aligned.
+set -u
+export LC_ALL=C
+export DISPLAY="${DISPLAY:-:0}"
+
+command -v xrandr >/dev/null 2>&1 || exit 0
+
+output=
+i=0
+while [ "$i" -lt 50 ]; do
+    output=$(xrandr --query 2>/dev/null | awk '
+        / connected/ {
+            if ($1 == "DSI-1") {
+                print $1
+                found = 1
+                exit
+            }
+            if (first == "")
+                first = $1
+        }
+        END {
+            if (!found && first != "")
+                print first
+        }
+    ')
+    [ -n "$output" ] && break
+    i=$((i + 1))
+    sleep 0.1
+done
+[ -n "$output" ] || exit 0
+
+# Rotate right (RR_Rotate_270): landscape with the camera notch on the left.
+xrandr --output "$output" --rotate right >/dev/null 2>&1 ||
+    xrandr --output "$output" --rotate left >/dev/null 2>&1 || true
+
+if command -v xinput >/dev/null 2>&1; then
+    # Map the touchscreen (and any other slave pointer) to the rotated output.
+    # xinput map-to-output accounts for the output's RandR rotation.
+    xinput list --short 2>/dev/null |
+        awk '/\[slave  pointer/ && !/XTEST/ && !/Virtual core/ {
+            if (match($0, /id=[0-9]+/))
+                print substr($0, RSTART + 3, RLENGTH - 3)
+        }' |
+        while read -r id; do
+            [ -n "$id" ] || continue
+            xinput map-to-output "$id" "$output" >/dev/null 2>&1 || true
+        done
+fi
+
+exit 0

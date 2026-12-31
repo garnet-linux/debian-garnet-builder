@@ -1,0 +1,37 @@
+#!/bin/sh
+# Wait for the logind/systemd user session, then start a Wayland session on
+# the systemd user bus. Used by the LightDM Wayland session desktop files.
+set -eu
+
+[ "$#" -gt 0 ] || { echo "usage: $0 COMMAND [ARGS...]" >&2; exit 2; }
+
+uid=$(id -u)
+runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$uid}
+export XDG_RUNTIME_DIR="$runtime_dir"
+
+waited=0
+while [ "$waited" -lt 300 ]; do
+    if [ -S "$runtime_dir/bus" ] &&
+       /usr/bin/systemctl --user show-environment >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+done
+
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus"
+export XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1
+
+case "${1##*/}" in
+    sway)
+        export XDG_CURRENT_DESKTOP=sway
+        export XDG_SESSION_DESKTOP=sway
+        ;;
+    Hyprland|hyprland)
+        export XDG_CURRENT_DESKTOP=Hyprland
+        export XDG_SESSION_DESKTOP=Hyprland
+        ;;
+esac
+
+exec "$@"

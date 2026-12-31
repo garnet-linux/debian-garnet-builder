@@ -44,8 +44,9 @@ rootfs_locales="en_US.UTF-8"
 rootfs_lang=en_US.UTF-8
 
 # Desktop environment bundle: kde (or plasma), gnome, phosh, plasma-mobile,
-# xfce, lxqt, buffyboard (no desktop: console + on-screen keyboard, compiled
-# from source) or none (no desktop, no keyboard).
+# xfce, lxqt, cinnamon, sway, hyprland (or hypr), buffyboard (no desktop:
+# console + on-screen keyboard, compiled from source) or none (no desktop, no
+# keyboard).
 desktop=plasma-mobile
 
 # Also run buffyboard in the recovery initramfs (no/yes). It is compiled during

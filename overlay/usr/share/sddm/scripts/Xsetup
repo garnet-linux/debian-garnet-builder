@@ -1,0 +1,4 @@
+#!/bin/sh
+# Rotate the panel and align touch input for SDDM X11 greeter and sessions.
+/usr/bin/garnet-display-setup
+exit 0

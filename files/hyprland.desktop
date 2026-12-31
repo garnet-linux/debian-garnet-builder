@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Hyprland
+Comment=Dynamic tiling Wayland compositor
+Exec=/usr/bin/garnet-wayland-session /usr/bin/Hyprland
+Type=Application
+DesktopNames=Hyprland

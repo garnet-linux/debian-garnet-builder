@@ -6,4 +6,4 @@ Exec=onboard --startup-delay=3.0
 Icon=onboard
 NoDisplay=true
 X-GNOME-AutoRestart=true
-OnlyShowIn=XFCE;LXQt;
+OnlyShowIn=XFCE;LXQt;X-Cinnamon;Cinnamon;

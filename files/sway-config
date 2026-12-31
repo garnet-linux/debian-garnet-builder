@@ -1,0 +1,54 @@
+# Garnet Sway configuration: 1220x2712 phone panel rotated to landscape with
+# the camera notch on the left, 2x UI scaling, touch mapped to the panel, and
+# an on-screen keyboard.
+
+output DSI-1 {
+    mode 1220x2712@120Hz
+    transform 270
+    scale 2
+}
+
+input type:touch map_to_output DSI-1
+
+exec_always --no-startup-id swaybg -c '#2e3440'
+exec --no-startup-id waybar
+exec --no-startup-id dunst
+exec --no-startup-id lxqt-policykit-agent
+exec --no-startup-id nm-applet
+exec --no-startup-id wvkbd-mobintl -L 220 -l 380 --hidden
+
+set $mod Mod4
+set $term foot
+set $menu fuzzel
+set $filemanager thunar
+
+bindsym $mod+Return exec $term
+bindsym $mod+d exec $menu
+bindsym $mod+e exec $filemanager
+bindsym $mod+q kill
+bindsym $mod+Shift+q exit
+bindsym $mod+Shift+c reload
+bindsym $mod+f fullscreen toggle
+bindsym $mod+v floating toggle
+
+bindsym $mod+1 workspace 1
+bindsym $mod+2 workspace 2
+bindsym $mod+3 workspace 3
+bindsym $mod+4 workspace 4
+bindsym $mod+5 workspace 5
+bindsym $mod+Shift+1 move container to workspace 1
+bindsym $mod+Shift+2 move container to workspace 2
+bindsym $mod+Shift+3 move container to workspace 3
+bindsym $mod+Shift+4 move container to workspace 4
+bindsym $mod+Shift+5 move container to workspace 5
+
+bindsym $mod+h focus left
+bindsym $mod+j focus down
+bindsym $mod+k focus up
+bindsym $mod+l focus right
+bindsym $mod+Shift+h move left
+bindsym $mod+Shift+j move down
+bindsym $mod+Shift+k move up
+bindsym $mod+Shift+l move right
+bindsym $mod+Shift+space floating toggle
+bindsym $mod+space focus mode_toggle
