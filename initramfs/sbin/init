@@ -15,6 +15,8 @@ FLAGS=
 INIT=/sbin/init
 DEBUG=
 DBGIP=172.16.42.1/24
+BUFFYBOARD=0
+SCALED_FONT=0
 
 USB_READY=0
 RECOVERY_STARTED=0
@@ -82,19 +84,26 @@ setup_input_udev_db() {
 }
 
 start_buffyboard() {
+    [ "$BUFFYBOARD" = 1 ] || return 0
     [ -x /opt/buffyboard/buffyboard ] || return 0
     if [ -n "$BUFFYBOARD_PID" ] && kill -0 "$BUFFYBOARD_PID" 2>/dev/null; then
         return 0
     fi
     setup_input_udev_db
-    /opt/buffyboard/lib/ld-linux-aarch64.so.1 --library-path /opt/buffyboard/lib \
-        /opt/buffyboard/buffyboard >/dev/null 2>&1 &
+    (
+        while true; do
+            /opt/buffyboard/lib/ld-linux-aarch64.so.1 --library-path /opt/buffyboard/lib \
+                /opt/buffyboard/buffyboard >/dev/null 2>&1
+            sleep 1
+        done
+    ) &
     BUFFYBOARD_PID=$!
 }
 
 stop_buffyboard() {
     [ -n "$BUFFYBOARD_PID" ] || return 0
     kill "$BUFFYBOARD_PID" 2>/dev/null
+    killall buffyboard 2>/dev/null
     BUFFYBOARD_PID=
 }
 
@@ -111,6 +120,18 @@ for x in $(cat /proc/cmdline); do
         init=*)         INIT=${x#init=} ;;
         initrd.debug=*) DEBUG=${x#initrd.debug=} ;;
         initrd.ip=*)    DBGIP=${x#initrd.ip=} ;;
+        initrd.buffyboard=*)
+            case "${x#initrd.buffyboard=}" in
+                true|yes|1|on) BUFFYBOARD=1 ;;
+                *) BUFFYBOARD=0 ;;
+            esac
+            ;;
+        initrd.set-scaled-font=*)
+            case "${x#initrd.set-scaled-font=}" in
+                true|yes|1|on) SCALED_FONT=1 ;;
+                *) SCALED_FONT=0 ;;
+            esac
+            ;;
     esac
 done
 
@@ -368,7 +389,7 @@ start_recovery() {
     [ "$RECOVERY_STARTED" = 1 ] && return 0
     RECOVERY_STARTED=1
 
-    set_console_font
+    [ "$SCALED_FONT" = 1 ] && set_console_font
 
     echo
     echo "================================"
@@ -408,7 +429,7 @@ start_recovery() {
     echo
 
     sleep 2
-    start_buffyboard
+    [ "$BUFFYBOARD" = 1 ] && start_buffyboard
 
     /bin/sh -i </dev/console >/dev/console 2>&1 &
     RECOVERY_SHELL_PID=$!
@@ -603,6 +624,13 @@ continue_root() {
     echo "initrd: switch_root failed"
     fail "switch_root failed"
 }
+
+# --------------------------------------------------
+# Optional initrd features (disabled unless requested on cmdline)
+# --------------------------------------------------
+
+[ "$SCALED_FONT" = 1 ] && set_console_font
+[ "$BUFFYBOARD" = 1 ] && start_buffyboard
 
 # --------------------------------------------------
 # Debug mode

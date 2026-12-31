@@ -73,6 +73,30 @@ additional_pkgs=""
 # XimisBL source tree (git clone https://github.com/ximiyad123/XimisBL).
 xbl_src=XimisBL
 
+# Kernel command line written into the Linux entry of XimisBL entries.ini.
+# The initrd reads these options:
+#   root= / ROOT=         Root device or tag (PARTLABEL=..., LABEL=..., UUID=...,
+#                         PARTUUID=..., or a /dev path). Required for booting.
+#   gpt_part= / GPT_PART= GPT container device to attach with losetup -P when
+#                         root is a loop subpartition (/dev/loop*p*).
+#   rootfstype=           Filesystem type used to mount the root device.
+#   rootflags=            Extra mount options appended to "rw".
+#   init=                 Init binary to execute after switch_root
+#                         (default: /sbin/init).
+#   initrd.ip=            Device-side USB RNDIS address/CIDR
+#                         (default: 172.16.42.1/24).
+#   initrd.debug=true     Enter the interactive recovery shell instead of
+#                         booting the root device immediately.
+#   initrd.buffyboard=true
+#                         Start the bundled buffyboard on-screen keyboard and
+#                         keep it alive. Requires buffyboard_initrd=yes.
+#                         Disabled by default; add it to cmdline to enable.
+#   initrd.set-scaled-font=true
+#                         Load the scaled initrd console font
+#                         (Uni2-Terminus28x14). Disabled by default; add it to
+#                         cmdline to enable.
+cmdline="initrd=\linux\initramfs.img dtb=\linux\sm7435-xiaomi-garnet.dtb console=tty0 clk_ignore_unused msm.dsi_dma_from_fb=0 pd_ignore_unused panic=10 rdinit=/init rw root=PARTLABEL=userdata loglevel=3"
+
 # ESP image size (auto = contents + 32M) and FAT sector size.
 esp_size=auto
 esp_sector_size=4096

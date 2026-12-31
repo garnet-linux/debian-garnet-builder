@@ -1464,7 +1464,14 @@ stage_boot_files() {
     cp -f "$KERNEL_ARTIFACTS/Image" "$stage/linux/vmlinuz.efi"
     cp -f "$KERNEL_ARTIFACTS/sm7435-xiaomi-garnet.dtb" "$stage/linux/"
     cp -f "$INITRAMFS_IMG" "$stage/linux/initramfs.img"
-    cp -f "$PROJECT_DIR/files/entries.ini" "$stage/XimisBL/entries.ini"
+    [[ -v cmdline ]] || die "cmdline is not set in $CONFIG_FILE (run ./setup.sh after updating configs/)"
+    CMDLINE=$cmdline awk '
+        /^[[:space:]]*cmdline[[:space:]]*=/ {
+            print "cmdline = " ENVIRON["CMDLINE"]
+            next
+        }
+        { print }
+    ' "$PROJECT_DIR/files/entries.ini" >"$stage/XimisBL/entries.ini"
 }
 
 build_ximisbl() {

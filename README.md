@@ -64,7 +64,7 @@ rootfs-debian/
 ├── overlay/                  # rootfs overlay copied on top of everything (units, scripts, display setup)
 ├── files/
 │   ├── buffyboard.service    # systemd unit, installed only for desktop=buffyboard
-│   ├── entries.ini           # XimisBL boot entry
+│   ├── entries.ini           # XimisBL boot entry template (cmdline filled from config)
 │   ├── garnet.m4             # AudioReach topology source (compiled to Garnet-tplg.bin)
 │   ├── greetd-plasma-mobile.toml # greetd autologin config for Plasma Mobile
 │   ├── kwinoutputconfig.json # KDE Plasma landscape output config
@@ -150,10 +150,11 @@ The configuration parameters are:
 | `rootfs_locales="en_US.UTF-8"`, `rootfs_lang=en_US.UTF-8` | Generated locales and default locale. |
 | `mesa_src=mesa` | Mesa source tree (relative to project or absolute). |
 | `overlay=overlay` | Rootfs overlay directory (relative or absolute). Its contents are copied onto the rootfs after everything else. |
-| `buffyboard_initrd=no` | `yes` also runs buffyboard in the recovery initramfs (glibc binary + libs bundled under `/opt/buffyboard`, started via its own loader). Needs `uinput` in the kernel. Run `./build.sh rootfs` (or `buffyboard`) before `initrd`. |
+| `buffyboard_initrd=no` | `yes` bundles buffyboard into the recovery initramfs (glibc binary + libs under `/opt/buffyboard`, started via its own loader). Runtime use is opt-in via `initrd.buffyboard=true` on the kernel command line. Needs `uinput` in the kernel. Run `./build.sh rootfs` (or `buffyboard`) before `initrd`. |
 | `buffybox_src=buffybox` | buffybox git submodule (buffyboard source), cross-compiled for `desktop=buffyboard` or `buffyboard_initrd=yes`. |
 | `audioreach_src=audioreach-topology` | AudioReach topology submodule used to compile `files/*.m4`. |
 | `additional_pkgs=""` | Extra space-separated packages to install into the rootfs. |
+| `cmdline="..."` | Kernel command line written into the Linux entry of XimisBL's `entries.ini` (replaces the template's `cmdline = @CMDLINE@` line). The default enables normal boot from `PARTLABEL=userdata`; initrd options are listed under [Initrd command line options](#initrd-command-line-options). |
 | `uboot_src=u-boot` | U-Boot source tree (git submodule, relative or absolute). |
 
 ## Usage
@@ -294,8 +295,31 @@ The full kbuild tree remains in `build/kernel/`.
   `xiaomi_garnet_defconfig qcom-phone.config`, then `make`, then
   `mkbootimg --header_version 4`.
 - `build/esp/` holds `linux/vmlinuz.efi` (kernel `Image`), the DTB,
-  `linux/initramfs.img`, and `XimisBL/entries.ini`.
+  `linux/initramfs.img`, and `XimisBL/entries.ini` (with the Linux entry's
+  `cmdline` filled in from `cmdline=` in the config).
 - `build/debian-garnet.img` is a plain ext4 filesystem.
+
+### Initrd command line options
+
+The recovery initramfs parses these kernel command line options:
+
+| Option | Meaning |
+| --- | --- |
+| `root=` or `ROOT=` | Root device or tag to boot: `PARTLABEL=...`, `LABEL=...`, `UUID=...`, `PARTUUID=...`, or a `/dev` path. Required for booting. |
+| `gpt_part=` or `GPT_PART=` | GPT container block device to attach with `losetup -P` when the root is a loop subpartition (`/dev/loop*p*`). |
+| `rootfstype=` | Filesystem type used when mounting the root device. |
+| `rootflags=` | Extra mount options appended to `rw` when mounting the root device. |
+| `init=` | Init binary to execute after `switch_root` (default `/sbin/init`). |
+| `initrd.ip=` | Device-side USB RNDIS address/CIDR used by recovery networking (default `172.16.42.1/24`). |
+| `initrd.debug=true` | Enter the interactive recovery/debug shell instead of booting the root device immediately. |
+| `initrd.buffyboard=true` | Start the bundled buffyboard on-screen keyboard and keep it alive (requires building with `buffyboard_initrd=yes`). Disabled by default; add it to `cmdline=` to enable. |
+| `initrd.set-scaled-font=true` | Load the scaled console font (`Uni2-Terminus28x14`) in the initrd. Disabled by default; add it to `cmdline=` to enable. |
+
+The default `cmdline=` in `configs/default` enables normal boot only; the two
+optional initrd features above are left out unless added. Other kernel
+arguments (for example `rdinit=`, `console=`, `loglevel=`, `rw`, and
+`initrd=`/`dtb=`) are passed to Linux/EFI or XimisBL rather than handled by
+the initrd script.
 
 ## Mesa source (`mesa`)
 
