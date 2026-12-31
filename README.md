@@ -7,9 +7,7 @@ The Debian image includes:
 
 - Debian trixie arm64 userland with selectable desktop bundles: KDE Plasma,
   GNOME, Phosh, or Plasma Mobile
-- Mesa cross-compiled from `mesa-adreno710` (the `dev/adreno-main` branch of
-  `mesa-for-android-container` at `eb3e7fd4f0`, with Adreno 710 support and
-  the "no default Zink" EGL fix)
+- Upstream Mesa (the `mesa` submodule), built for arm64
 - Freedreno Gallium + Turnip Vulkan for the `msm` DRM/KMS driver, with
   softpipe only as an explicit software fallback
 - Garnet firmware extracted into `/lib/firmware`
@@ -18,12 +16,39 @@ The Debian image includes:
 - Rootfs overlay support (`overlay=`) applied on top of everything
 - Additional package list support (`additional_pkgs=`)
 
-Mesa is always cross-compiled on the host; it is never compiled inside QEMU or
-the chroot.
+Mesa is compiled natively in a Debian build chroot with an arm64 cross
+toolchain, not under QEMU.
 
 The builder also produces the recovery initramfs, a U-Boot image, and a
 bootable FAT32 image (sized to its contents) containing the kernel, DTB, initramfs, and
 XimisBL entry.
+
+## Hardware status
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Display | Working | 1220x2712 panel |
+| Touch | Working | |
+| GPU acceleration (3D/2D) | Working | Adreno 710, Mesa Freedreno + Turnip |
+| UFS | Working | |
+| Buttons | Working | |
+| USB networking | Working | |
+| USB OTG | Working | |
+| Wi-Fi | Working | |
+| GPS | Working | |
+| Speakers | Working | |
+| Flashlight | Working | |
+| Haptics | Working | Constant force only, same as downstream |
+| Sensors | Working | Magnetometer, gyroscope etc.; proximity is listed separately |
+| Modem: SMS | Working | |
+| Modem: calls | Partial | No call audio |
+| Modem: mobile data / roaming | Untested | |
+| NFC | Untested | |
+| Microphone | Partial | Bottom mic works; top mic is disabled (unreliable) |
+| Suspend | Partial | Deep sleep can wake on its own after a few seconds; `s2idle` stays asleep and works as a workaround |
+| Proximity sensor | Broken | Ultrasonic on this phone; no working driver or userspace replacement yet |
+| Cameras | Broken | |
+| Fingerprint | Broken | |
 
 ## Directory layout
 
@@ -49,14 +74,15 @@ rootfs-debian/
 ├── audioreach-topology/      # AudioReach topology building blocks (submodule)
 ├── buffybox/                 # buffyboard source (submodule)
 ├── linux/                    # Linux kernel submodule
-├── mesa-adreno710/           # Mesa submodule
+├── mesa/                     # upstream Mesa submodule
 ├── u-boot/                   # U-Boot submodule
 └── build/                    # all generated outputs live here
     ├── debian-garnet.img     # plain ext4 rootfs image
     ├── esp/                  # kernel, DTB, initramfs, entries.ini for XimisBL
     ├── initramfs.img         # recovery initramfs
     ├── u-boot.img            # Android boot image containing U-Boot
-    ├── mesa-build/           # Mesa cross build tree
+    ├── mesa-builder/         # chroot used to cross-compile Mesa
+    ├── mesa-build-cross/     # Mesa build tree
     ├── mesa-stage/           # staged Mesa install
     ├── cross-tools/          # generated cross wrappers / meson cross file
     ├── kernel/               # kbuild O= output
@@ -122,7 +148,7 @@ The configuration parameters are:
 | `rootfs_mirror=http://deb.debian.org/debian` | Debian mirror for debootstrap. |
 | `rootfs_user=user`, `rootfs_password=1234` | User created in a fresh rootfs; groups: `sudo audio video render input plugdev netdev bluetooth dialout`. |
 | `rootfs_locales="en_US.UTF-8"`, `rootfs_lang=en_US.UTF-8` | Generated locales and default locale. |
-| `mesa_src=mesa-adreno710` | Mesa source tree (relative to project or absolute). |
+| `mesa_src=mesa` | Mesa source tree (relative to project or absolute). |
 | `overlay=overlay` | Rootfs overlay directory (relative or absolute). Its contents are copied onto the rootfs after everything else. |
 | `buffyboard_initrd=no` | `yes` also runs buffyboard in the recovery initramfs (glibc binary + libs bundled under `/opt/buffyboard`, started via its own loader). Needs `uinput` in the kernel. Run `./build.sh rootfs` (or `buffyboard`) before `initrd`. |
 | `buffybox_src=buffybox` | buffybox git submodule (buffyboard source), cross-compiled for `desktop=buffyboard` or `buffyboard_initrd=yes`. |
@@ -187,7 +213,7 @@ creates the ext4 image and bootstraps Debian trixie arm64 with
 3. Installs the base package set and the selected desktop package set, plus any
    packages in `additional_pkgs`.
 4. Creates/configures the `rootfs_user` user and locales if missing.
-5. Installs the Mesa cross-build dependencies (`--no-install-recommends`).
+5. Installs the Mesa dependencies (`--no-install-recommends`).
 6. Extracts `fw` into `/lib/firmware`, then installs the topologies compiled
    from `files/*.m4` (`m4 -I audioreach-topology` + `alsatplg`, output in
    `build/topology/`), replacing the stale one in the tarball. The same
@@ -208,8 +234,8 @@ creates the ext4 image and bootstraps Debian trixie arm64 with
      `/home/<rootfs_user>/.config/kscreenlockerrc` with `LockOnStart=true`.
 8. Installs the built kernel modules from `build/kernel` into
    `/lib/modules/<kernelrelease>` (`modules_install`) and runs `depmod`.
-9. Generates cross wrappers under `build/cross-tools/` pointing at
-    `build/rootfs_mnt`, configures Mesa with:
+9. Bootstraps a Mesa build chroot in `build/mesa-builder/` (first run only)
+    and configures Mesa with:
 
     ```text
     --prefix=/usr --libdir=lib/aarch64-linux-gnu
@@ -271,20 +297,10 @@ The full kbuild tree remains in `build/kernel/`.
   `linux/initramfs.img`, and `XimisBL/entries.ini`.
 - `build/debian-garnet.img` is a plain ext4 filesystem.
 
-## Mesa source (`mesa-adreno710`)
+## Mesa source (`mesa`)
 
-`mesa-adreno710/` is a clone of
-`https://github.com/lfdevs/mesa-for-android-container` checked out at
-`eb3e7fd4f0` (`dev/adreno-main`, Mesa 27.0.0-devel) on branch
-`garnet-adreno710`, with commit:
-
-```text
-egl: only enable zink when explicitly requested
-```
-
-This restores explicit-only Zink selection in `src/egl/main/eglapi.c` so
-Wayland/EGL applications use the Adreno `msm` driver instead of failing to
-create a Zink screen and falling back to softpipe/Kopper.
+`mesa/` is a submodule of upstream Mesa,
+`https://gitlab.freedesktop.org/mesa/mesa.git`.
 
 ## Using the image
 
