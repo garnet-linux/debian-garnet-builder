@@ -1,13 +1,17 @@
 #!/usr/bin/python3
 # GNSS bridge: drives the modem's QMI LOC service over QRTR and sends NMEA
 # to gpsd on udp://127.0.0.1:5000 and to GeoClue on a unix socket.
-import grp, os, socket, struct, subprocess, time
+import grp, os, socket, struct, subprocess, threading, time
+import urllib.request
 
 LOC_SERVICE = 16
 MASTER_KEY = 0xBAABCDEF  # as sent by Android's location HAL
+XTRA_URL = 'https://xtrapath1.izatcloud.net/xtra3grcej.bin'
 
 # The engine does not run while the modem is disabled.
-subprocess.run(['mmcli', '-m', 'any', '-e'], check=True)
+# At boot ModemManager may not have found the modem yet.
+while subprocess.run(['mmcli', '-m', 'any', '-e'], capture_output=True).returncode:
+    time.sleep(5)
 
 s = socket.socket(socket.AF_QIPCRTR, socket.SOCK_DGRAM)
 s.settimeout(5)
@@ -127,15 +131,87 @@ def report(t):
     nmea(f"GPRMC,{hms},A,{pos},{knots:.2f},,{time.strftime('%d%m%y', g)},,")
 
 
+def gsv(d):
+    # QMI satellite list: count, then 29 bytes per satellite
+    sky = {}
+    for i in range(d[0] if d else 0):
+        e = d[1 + i * 29:30 + i * 29]
+        if len(e) < 29:
+            break
+        sv = struct.unpack_from('<H', e, 8)[0]
+        el, az, snr = struct.unpack_from('<3f', e, 16)
+        if not snr > 0:
+            continue
+        for talker, low, high, base in (('GP', 1, 32, 0), ('GL', 65, 96, 0), ('GQ', 193, 197, 192),
+                                        ('GB', 201, 263, 200), ('GA', 301, 336, 300)):
+            if low <= sv <= high:
+                angle = f'{el:02.0f},{az % 360:03.0f}' if 0 <= el <= 90 else ','
+                sky.setdefault(talker, []).append(f'{sv - base:02d},{angle},{snr:02.0f}')
+    for talker, sats in sky.items():
+        total = (len(sats) + 3) // 4
+        for n in range(total):
+            group = ','.join(sats[n * 4:n * 4 + 4])
+            nmea(f'{talker}GSV,{total},{n + 1},{len(sats):02d},{group}')
+
+
+# XTRA assistance data (predicted orbits) speeds up the first fix. It is
+# downloaded in the background and injected one part at a time.
+xtra_data, parts, part, sent = None, [], 0, 0
+
+
+def download():
+    global xtra_data
+    while True:
+        try:
+            with urllib.request.urlopen(XTRA_URL, timeout=30) as r:
+                xtra_data = r.read()
+            time.sleep(24 * 3600)
+        except OSError:
+            time.sleep(60)  # no network yet
+
+
+def send_part():
+    global sent
+    p = parts[part]
+    sent = time.time()
+    send(0xa7, tlv(1, u32(sum(map(len, parts)))) + tlv(2, struct.pack('<H', len(parts)))
+         + tlv(3, struct.pack('<H', part + 1)) + tlv(4, struct.pack('<H', len(p)) + p))
+
+
+def xtra(typ=None, msg=None, t=None):
+    global xtra_data, parts, part
+    if xtra_data:
+        parts = [xtra_data[i:i + 1024] for i in range(0, len(xtra_data), 1024)]
+        xtra_data, part = None, 0
+        send(0x38, tlv(1, u64(int(time.time() * 1000))) + tlv(2, u32(500)))
+        send_part()
+    elif parts and msg == 0xa7 and typ == 4:
+        if t.get(1) != bytes(4):
+            print('XTRA rejected at part', part + 1, flush=True)
+            parts = []
+            return
+        part += 1
+        if part == len(parts):
+            print('XTRA injected', flush=True)
+            parts = []
+        else:
+            send_part()
+    elif parts and time.time() - sent > 10:
+        print('XTRA timed out', flush=True)
+        parts = []
+
+
 # register as master client, then clear the engine lock
 send(0xba, tlv(1, u32(MASTER_KEY))); drain()
 send(0x3a, tlv(1, u32(1)) + tlv(0x10, u32(3)) + tlv(0x12, bytes(8))); drain()
-# position reports; TLV 0x11 (client type) is required
-send(0x21, tlv(1, u64(0x05)) + tlv(0x11, u32(1))); drain()
+# position and satellite reports; TLV 0x11 (client type) is required
+send(0x21, tlv(1, u64(0x07)) + tlv(0x11, u32(1))); drain()
 # inject UTC time
 send(0x38, tlv(1, u64(int(time.time() * 1000))) + tlv(2, u32(500))); drain()
 # start session 1, periodic, 1 s interval
 send(0x22, tlv(1, b'\x01') + tlv(0x10, u32(1)) + tlv(0x12, u32(1)) + tlv(0x13, u32(1000)))
+
+threading.Thread(target=download, daemon=True).start()
 
 last = time.time()
 try:
@@ -144,10 +220,14 @@ try:
         if time.time() - last > 60:
             raise SystemExit('no position reports for 60 s')
         accept_clients()
+        xtra()
         try:
             typ, msg, t = recv()
         except socket.timeout:
             continue
+        xtra(typ, msg, t)
+        if msg == 0x25 and typ == 4 and 0x11 in t:
+            gsv(t[0x11])
         if msg != 0x24 or typ != 4:
             continue
         last = time.time()

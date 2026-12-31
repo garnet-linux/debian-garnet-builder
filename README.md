@@ -40,7 +40,7 @@ XimisBL entry.
 | USB networking | Working | |
 | USB OTG | Working | |
 | Wi-Fi | Working | |
-| GPS | Working | |
+| GPS | Working | First fix can take 10+ minutes; use open sky |
 | Speakers | Working | |
 | Flashlight | Working | |
 | Haptics | Working | Constant force only, same as downstream |
