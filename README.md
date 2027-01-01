@@ -47,7 +47,7 @@ XimisBL entry.
 | Sensors | Working | Magnetometer, gyroscope etc.; orientation exposed to desktops through `iio-sensor-proxy` and libssc; proximity is listed separately |
 | Modem: SMS | Working | |
 | Modem: calls | Partial | No call audio |
-| Modem: mobile data / roaming | Untested | |
+| Modem: mobile data / roaming | Broken | Modem Crashes as soon as it tries to work |
 | NFC | Untested | |
 | Microphone | Partial | Bottom mic works; top mic is disabled (unreliable) |
 | Suspend | Partial | Deep sleep; reliability not fully verified |
