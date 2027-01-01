@@ -32,7 +32,7 @@ initramfs_overlay=initramfs-overlay
 # Kernel modules copied into the initramfs (module names, space-separated).
 # Dependencies from each module's .modinfo are included automatically and
 # init loads them in dependency order before touching the root filesystem.
-initrd-modules="libcomposite usb_f_rndis gcc-sm7435 clk-rpmh pinctrl-sm7435 qcom-pdc qcom-scm qnoc-sm7435 ufs-qcom phy-qcom-qmp-ufs dispcc-sm7435 gpucc-sm7435 msm panel-novatek-nt37706 backlight gpi spi-geni-qcom i2c-qcom-geni focaltech_ft3683g goodix_berlin_spi qcom-pon uinput dwc3-qcom phy-qcom-snps-femto-v2 roles typec typec_ucsi ucsi_glink pmic_glink pmic_glink_altmode qcom_pd_mapper qcom_q6v5_pas qcom_sysmon qrtr qrtr-smd"
+initrd-modules="libcomposite usb_f_rndis gcc-sm7435 clk-rpmh pinctrl-sm7435 qcom-pdc qcom-scm qnoc-sm7435 ufs-qcom phy-qcom-qmp-ufs dispcc-sm7435 gpucc-sm7435 msm panel-novatek-nt37706 backlight gpi spi-geni-qcom i2c-qcom-geni focaltech_ft3683g goodix_berlin_spi qcom-pon uinput dwc3-qcom phy-qcom-snps-femto-v2 roles typec typec_ucsi ucsi_glink pmic_glink pmic_glink_altmode qcom_pd_mapper qcom_q6v5_pas qcom_sysmon qrtr qrtr-smd apr snd-q6apm q6apm-dai q6apm-lpass-dais q6prm q6prm-clocks pinctrl-sm8450-lpass-lpi snd-soc-lpass-va-macro snd-soc-lpass-rx-macro snd-soc-lpass-tx-macro soundwire-qcom snd-soc-wcd937x snd-soc-wcd937x-sdw snd-soc-fs19xx snd-soc-sc8280xp fastrpc"
 
 # Rootfs image settings.
 # auto = use a 16G ext4 image while building, shrink it
