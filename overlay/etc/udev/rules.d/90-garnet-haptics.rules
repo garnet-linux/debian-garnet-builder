@@ -1,0 +1,2 @@
+# Let feedbackd use the PM8350B haptics motor.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="qcom-hv-haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
