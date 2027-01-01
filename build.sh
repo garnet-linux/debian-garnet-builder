@@ -437,7 +437,7 @@ BASE_PKGS=(
     systemd-sysv dbus sudo locales console-setup openssh-server
     network-manager modemmanager mobile-broadband-provider-info tqftpserv qrtr-tools rmtfs protection-domain-mapper
     kmod e2fsprogs cloud-guest-utils systemd-timesyncd kbd hexagonrpcd
-    python3 gpsd gpsd-clients geoclue-2.0 geoclue-2-demo
+    python3 gpsd gpsd-clients geoclue-2.0 geoclue-2-demo feedbackd
 )
 
 DESKTOP_APT_OPTS=()
